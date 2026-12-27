@@ -1,0 +1,172 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:m="using:Player.Core.Models"
+             xmlns:ne="using:Player.Core.NetEase"
+             xmlns:v="using:Player.Views"
+             x:Class="Player.Views.NowPlayingPage">
+
+  <UserControl.Styles>
+    <!-- 歌词列表：去掉选中蓝色背景，当前行仅以粗体区分，内容居中 -->
+    <Style Selector="ListBox.LyricListBox ListBoxItem">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="Padding" Value="0,3" />
+    </Style>
+    <Style Selector="ListBox.LyricListBox ListBoxItem:selected">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="FontWeight" Value="Bold" />
+    </Style>
+  </UserControl.Styles>
+
+  <Grid ClipToBounds="True">
+
+    <!-- 整窗背景：歌手写真铺满 + 蒙层保证前景可读 -->
+    <Image x:Name="ArtistBack" Stretch="UniformToFill" Opacity="0.32" />
+    <!-- 唱片封面背景（唱片封面样式铺满） -->
+    <Image x:Name="CoverBack" Stretch="UniformToFill" IsVisible="False" />
+    <!-- 随机精选背景（联网获取必应随机壁纸，由代码填充） -->
+    <Border x:Name="RandomBack" IsVisible="False" />
+    <Border Background="{DynamicResource Skin.WindowBack}" Opacity="0.55" />
+
+    <!-- 主 DockPanel：底部控制条 + 主区域（始终全宽，队列展开时由主区域右内边距预留空间） -->
+    <DockPanel>
+
+      <!-- 底部：播放控制条（透明背景，顶部分隔线） -->
+      <Grid DockPanel.Dock="Bottom" Height="96">
+        <Border VerticalAlignment="Top" Height="1" Background="{DynamicResource Skin.Border}"
+                IsHitTestVisible="False" />
+        <Grid.RowDefinitions>
+          <RowDefinition Height="40" />
+          <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 进度行：当前时间 / 进度条 / 总时长 -->
+        <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="16,8">
+          <TextBlock x:Name="CurTime" Grid.Column="0" FontSize="11" VerticalAlignment="Center"
+                     Foreground="{DynamicResource Skin.TextSecondary}" Text="00:00" Width="42" />
+          <v:ScrubBar x:Name="SeekBar" Grid.Column="1" Margin="10,0" VerticalAlignment="Center" />
+          <TextBlock x:Name="TotalTime" Grid.Column="2" FontSize="11" VerticalAlignment="Center"
+                     Foreground="{DynamicResource Skin.TextSecondary}" Text="00:00" Width="42" />
+        </Grid>
+
+        <!-- 按钮行：模式 / 上一首 / 播放暂停 / 下一首 / 词 / 倍速 / 睡眠 / 波纹 / 音量 -->
+        <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,Auto,Auto,Auto" Margin="16,0">
+          <Button x:Name="BtnMode" Grid.Column="0" Classes="CircleButton" Width="36" Height="36"
+                  FontFamily="Segoe Fluent Icons" FontSize="16" Content="&#xE8EE;" />
+          <Button x:Name="BtnPrev" Grid.Column="1" Classes="CircleButton" Width="40" Height="40"
+                  FontFamily="Segoe Fluent Icons" FontSize="18" Content="&#xE892;" />
+          <Button x:Name="BtnPlay" Grid.Column="2" Classes="CircleButton" Width="44" Height="44"
+                  FontFamily="Segoe Fluent Icons" FontSize="20" Content="&#xE768;" />
+          <Button x:Name="BtnNext" Grid.Column="3" Classes="CircleButton" Width="40" Height="40"
+                  FontFamily="Segoe Fluent Icons" FontSize="18" Content="&#xE893;" />
+          <!-- 波纹动画层：占满控制条中间空白格（列4），纵向铺满按钮行，半透明，不拦截鼠标命中 -->
+          <Canvas x:Name="WaveCanvas" Grid.Column="4" IsHitTestVisible="False" Opacity="0.5"
+                  HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Margin="8,0" />
+          <Button x:Name="BtnLyric" Grid.Column="5" Classes="CircleButton" Width="36" Height="36"
+                  FontSize="13" Content="词" ToolTip.Tip="开关桌面歌词" />
+          <Button x:Name="BtnSpeed" Grid.Column="6" Classes="CircleButton" Width="46" Height="36"
+                  FontSize="12" Content="x1.0" ToolTip.Tip="切换倍速" />
+          <Button x:Name="BtnSleep" Grid.Column="7" Classes="CircleButton" Width="36" Height="36"
+                  FontSize="13" Content="眠" ToolTip.Tip="定时睡眠" />
+          <Button x:Name="BtnWave" Grid.Column="8" Classes="CircleButton" Width="36" Height="36"
+                  FontSize="13" Content="波" ToolTip.Tip="波纹动画" />
+          <StackPanel Grid.Column="9" Orientation="Horizontal" VerticalAlignment="Center" Spacing="6">
+            <Button x:Name="BtnMute" Classes="CircleButton" Width="34" Height="34"
+                    FontFamily="Segoe Fluent Icons" FontSize="15" Content="&#xE767;" />
+            <v:ScrubBar x:Name="VolumeBar" Width="90" VerticalAlignment="Center" />
+            <TextBlock x:Name="VolText" Width="42" VerticalAlignment="Center" FontSize="12"
+                       Foreground="{DynamicResource Skin.TextSecondary}" Text="80%" />
+          </StackPanel>
+        </Grid>
+      </Grid>
+
+      <!-- 主区域：封面/信息 + 歌词（背景已提升到整窗）。右边距随队列显隐切换。 -->
+      <Grid>
+        <Grid x:Name="MainInner" ColumnDefinitions="300,*" Margin="24,16,304,16">
+          <!-- 左：封面 + 歌曲信息 -->
+          <StackPanel Grid.Column="0" VerticalAlignment="Top" HorizontalAlignment="Center" Spacing="12">
+            <Border Width="240" Height="240" Background="{DynamicResource Skin.GroupBack}"
+                    BorderBrush="{DynamicResource Skin.Border}" BorderThickness="1">
+              <Image x:Name="CoverImage" Stretch="UniformToFill" />
+            </Border>
+            <TextBlock x:Name="SongTitle" FontSize="18" FontWeight="Bold" TextWrapping="Wrap"
+                       Foreground="{DynamicResource Skin.TextPrimary}" HorizontalAlignment="Center" />
+            <TextBlock x:Name="SongArtist" FontSize="13" TextWrapping="Wrap" HorizontalAlignment="Center"
+                       Foreground="{DynamicResource Skin.TextSecondary}" />
+            <TextBlock x:Name="SongAlbum" FontSize="11" TextWrapping="Wrap" HorizontalAlignment="Center"
+                       Foreground="{DynamicResource Skin.TextSecondary}" />
+          </StackPanel>
+
+          <!-- 右：歌词 -->
+          <ListBox x:Name="LyricList" Classes="LyricListBox" Grid.Column="1" Background="Transparent" BorderThickness="0"
+                   Margin="20,0,10,0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemTemplate>
+              <DataTemplate DataType="ne:LyricLine">
+                <StackPanel Margin="6,3" HorizontalAlignment="Center">
+                  <TextBlock x:Name="LyricText" Text="{Binding Text}"
+                             FontSize="{Binding NpLyricFontSize, RelativeSource={RelativeSource AncestorType=v:NowPlayingPage}}"
+                             FontFamily="{Binding NpLyricFont, RelativeSource={RelativeSource AncestorType=v:NowPlayingPage}}"
+                             TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center"
+                             Foreground="{Binding NpLyricBrush, RelativeSource={RelativeSource AncestorType=v:NowPlayingPage}}"
+                             Opacity="{Binding NpLyricOpacity, RelativeSource={RelativeSource AncestorType=v:NowPlayingPage}}" />
+                  <TextBlock Text="{Binding Translation}"
+                             FontSize="{Binding TranslateLyricFontSize, RelativeSource={RelativeSource AncestorType=v:NowPlayingPage}}"
+                             FontFamily="{Binding NpLyricFont, RelativeSource={RelativeSource AncestorType=v:NowPlayingPage}}"
+                             TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center"
+                             Foreground="{Binding NpLyricBrush, RelativeSource={RelativeSource AncestorType=v:NowPlayingPage}}"
+                             Opacity="{Binding NpLyricOpacity, RelativeSource={RelativeSource AncestorType=v:NowPlayingPage}}" />
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Grid>
+    </DockPanel>
+
+    <!-- 队列浮层：固定 280 宽，arrange 永不归零；仅用 RenderTransform 平移出/入屏幕，
+         彻底规避 0 尺寸导致子树停止渲染（展开后空白）的问题。底部留出控制条高度。 -->
+    <Grid x:Name="QueuePanel" Width="280" HorizontalAlignment="Right" VerticalAlignment="Stretch"
+          Margin="0,0,0,96">
+      <Grid RowDefinitions="36,*">
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+          <TextBlock Grid.Column="0" Text="正在播放" Classes="ColumnHead"
+                     VerticalAlignment="Center" Margin="12,0" />
+          <Button Grid.Column="1" x:Name="BtnCollapse" Classes="GhostButton"
+                  Width="32" Height="28" Margin="0,0,6,0"
+                  FontFamily="Segoe Fluent Icons" FontSize="12" Content="&#xE76C;" />
+        </Grid>
+
+        <ListBox x:Name="QueueList" Grid.Row="1" Background="Transparent" BorderThickness="0">
+          <!-- 仅 15 项，禁用虚拟化：所有容器常驻，避免尺寸/显隐变化时容器回收导致展开空白 -->
+          <ListBox.ItemsPanel>
+            <ItemsPanelTemplate>
+              <StackPanel />
+            </ItemsPanelTemplate>
+          </ListBox.ItemsPanel>
+          <ListBox.ItemTemplate>
+            <DataTemplate DataType="m:SongTrack">
+              <StackPanel Margin="10,4">
+                <TextBlock Text="{Binding Title}" FontSize="12" TextTrimming="CharacterEllipsis"
+                           Opacity="{Binding FailOpacity}"
+                           Foreground="{DynamicResource Skin.TextPrimary}" />
+                <TextBlock Text="{Binding Artist}" FontSize="10" TextTrimming="CharacterEllipsis"
+                           Opacity="{Binding FailOpacity}"
+                           Foreground="{DynamicResource Skin.TextSecondary}" />
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+
+        <!-- 左缘分隔线 -->
+        <Border Grid.RowSpan="2" BorderBrush="{DynamicResource Skin.Border}"
+                BorderThickness="1,0,0,0" IsHitTestVisible="False" />
+      </Grid>
+    </Grid>
+
+    <!-- 队列收起后的浮动展开按钮 -->
+    <Button x:Name="BtnExpand" Classes="CircleButton" Width="38" Height="38"
+            HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,12,14,0"
+            FontFamily="Segoe Fluent Icons" FontSize="14" Content="&#xE76B;"
+            IsVisible="False" />
+  </Grid>
+</UserControl>

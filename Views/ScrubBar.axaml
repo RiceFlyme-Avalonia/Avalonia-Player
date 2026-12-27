@@ -1,0 +1,17 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Player.Views.ScrubBar">
+
+  <!-- 根容器接收指针：轨道通宽，填充与滑块按 Value 定位 -->
+  <Grid x:Name="Root" Height="20" Background="Transparent">
+    <!-- 轨道 -->
+    <Border x:Name="Track" Height="5" VerticalAlignment="Center"
+            Background="{DynamicResource Skin.ToggleOff}" CornerRadius="2" />
+    <!-- 已填充部分（宽度由代码设置） -->
+    <Border x:Name="Fill" Height="5" VerticalAlignment="Center" HorizontalAlignment="Left"
+            Background="{DynamicResource Skin.Accent}" CornerRadius="2" />
+    <!-- 滑块 -->
+    <Border x:Name="Thumb" Width="14" Height="14" VerticalAlignment="Center" HorizontalAlignment="Left"
+            Background="{DynamicResource Skin.Accent}" CornerRadius="7" />
+  </Grid>
+</UserControl>

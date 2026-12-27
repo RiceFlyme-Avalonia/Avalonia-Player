@@ -1,0 +1,105 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- 仅 Windows 桌面运行；UI 全部走 Avalonia + AXAML，不启用 WinForms/WPF -->
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>Player</RootNamespace>
+    <AssemblyName>Player</AssemblyName>
+    <Version>1.0.6</Version>
+    <Product>媒体播放器</Product>
+    <Description>Avalonia + FFmpeg 媒体播放器：在线搜索 / 本地歌曲 / 播放页三模式，支持 ape/flac/mp3 等常见格式。</Description>
+    <!-- 应用清单：声明 supportedOS 等兼容设置 -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- exe 文件图标（资源管理器/任务栏）；窗口与托盘另引用 AvaloniaResource 的 Assets\logo.ico -->
+    <ApplicationIcon>Assets\logo.ico</ApplicationIcon>
+    <!--
+      开启 IL 裁剪。音频解码已整体迁到 FFmpeg（不再依赖 NAudio 的 MediaFoundation COM 互操作），
+      NAudio 仅承担 WaveOut 波形输出；下方裁剪根已保护 TagLibSharp、NAudio 输出程序集与本工程
+      （含 Avalonia 反射绑定模型 DownloadItem/SongTrack 等）。裁剪后单文件 exe 由约 60MB 降到约 25MB。
+      若真机发现某类型被误删，先用 TrimmerRootAssembly 把对应程序集扎根，再考虑回退为 false。
+    -->
+    <PublishTrimmed>true</PublishTrimmed>
+    <!--
+      抑制裁剪分析误报：
+      - IL2026：Avalonia 反射绑定（new Binding("属性名")）构造函数带 RequiresUnreferencedCode 标注。
+        本工程已把 Player 整体扎根为裁剪根（见下方 TrimmerRootAssembly），DownloadItem/SongTrack
+        等模型属性元数据全部保留，绑定在裁剪版可正常运行。
+      - IL2072 / IL2075：StartupManager 读写 .lnk 时经 ProgID 创建 WScript.Shell COM 对象并 InvokeMember
+        调用/取属性；COM 成员由 IDispatch 运行时分发，不由托管裁剪保留，RCW 在裁剪器眼中是无注解的
+        object，补动态访问注解只会换成来源侧警告，无法闭环。该链路裁剪版已实测可用。
+      仅抑制上述编号，其余裁剪分析警告照常保留。
+    -->
+    <NoWarn>$(NoWarn);IL2026;IL2072;IL2075</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Avalonia 12.1.5：与软件工具箱 Avalonia 版同一技术栈 -->
+    <PackageReference Include="Avalonia" Version="12.1.5" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.1.5" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.5" />
+    <!-- 音频播放：NAudio WaveOutEvent 输出（FFmpeg 负责解码，输出仍走 NAudio 波形设备） -->
+    <PackageReference Include="NAudio" Version="2.4.0" />
+    <!-- FFmpeg 解码绑定：AutoGen 9.0.1.1，原生共享库已更新到 FFmpeg 9.1（avcodec-63/avformat-63/avutil-61/swresample-7/swscale-10，ABI 兼容） -->
+    <PackageReference Include="FFmpeg.AutoGen" Version="9.0.1.1" />
+    <!-- 本地歌曲元数据：读取标题/歌手/专辑/时长（纯托管，支持 ape/flac/mp3 等） -->
+    <PackageReference Include="TagLibSharp" Version="2.3.0" />
+    <!-- 启动问候音：Windows SAPI5 文字转语音（"hello，用户名"） -->
+    <PackageReference Include="System.Speech" Version="9.0.0" />
+  </ItemGroup>
+
+  <!-- 图标等资源：avares://Player/Assets/... -->
+  <ItemGroup>
+    <AvaloniaResource Include="Assets\**" />
+    <!-- 旧图标仅作磁盘备份，不打包进应用资源 -->
+    <AvaloniaResource Remove="Assets\logo-old.ico" />
+    <AvaloniaResource Remove="Assets\logo-prev.ico" />
+  </ItemGroup>
+
+  <!-- 字体下载源直链清单：随输出目录复制，调试/发布均可读取覆盖内置空直链 -->
+  <ItemGroup>
+    <Content Include="config\font-sources.json" Link="config\font-sources.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 启动欢迎音乐：随输出目录复制到 config\Sound，单文件包内保留 -->
+    <Content Include="config\Sound\*.wav" Link="config\Sound\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!--
+    裁剪保护：TagLibSharp 是无裁剪注解的 netstandard2.0 库，内部通过类型表/反射注册
+    各容器格式（ape/flac/mp3 等）的解析类。PublishTrimmed 会把这些"未被静态引用"的
+    类型误删，导致运行时 TagLib.File.Create 抛异常、本地歌曲标题/歌手/专辑/时长全空。
+    将整个程序集标记为裁剪根（TrimmerRootAssembly），保留其全部成员，体积代价很小。
+  -->
+  <ItemGroup>
+    <TrimmerRootAssembly Include="TagLibSharp" />
+    <!-- System.Speech：SAPI5 互操作类型经 COM 激活，裁剪需扎根避免类型被剥离 -->
+    <TrimmerRootAssembly Include="System.Speech" />
+    <!--
+      NAudio 2.4 拆分为 Core/WinMM/Wasapi 等程序集；裁剪根覆盖这三者，
+      避免 WaveOutEvent 输出链路相关类型被裁剪剥离。
+    -->
+    <TrimmerRootAssembly Include="NAudio.Core" />
+    <TrimmerRootAssembly Include="NAudio.WinMM" />
+    <TrimmerRootAssembly Include="NAudio.Wasapi" />
+    <!--
+      反射绑定元数据保护：Avalonia 列表/下载页通过字符串路径反射绑定 DownloadItem、
+      SongTrack 等模型的 public 属性（含 StatusText/Progress/ReceivedText 等只读派生属性）。
+      裁剪静态分析看不到绑定字符串，会把仅绑定读取的属性 getter 元数据移除，导致裁剪版
+      已恢复记录只显示歌名、歌手/状态/大小/进度为空。将本程序集整体标记为裁剪根，保留全部成员。
+    -->
+    <TrimmerRootAssembly Include="Player" />
+  </ItemGroup>
+
+  <!--
+    FFmpeg 原生共享库：随输出目录复制到 exe 同目录，并排除出单文件包（绿色部署：单文件 exe + 外部 ffmpeg dll）。
+    只保留解码/重采样/缩放必需的 5 个库；avdevice/avfilter/postproc 本播放器用不到，不打包。
+  -->
+  <ItemGroup>
+    <Content Include="native\ffmpeg\*.dll" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('native\ffmpeg\avcodec-63.dll')">
+      <Link>%(Filename)%(Extension)</Link>
+    </Content>
+  </ItemGroup>
+
+</Project>

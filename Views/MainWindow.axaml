@@ -1,0 +1,109 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:v="using:Player.Views"
+        x:Class="Player.Views.MainWindow"
+        Title="媒体播放器"
+        Width="1000" Height="680" MinWidth="900" MinHeight="600"
+        FontFamily="Microsoft YaHei"
+        Background="{DynamicResource Skin.WindowBack}">
+
+  <Grid RowDefinitions="44,*,30">
+
+    <!-- 工具行：左 品牌+模式按钮；中 搜索；右 设置 -->
+    <Grid x:Name="TitleBarRow" Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Background="{DynamicResource Skin.WindowBack}" Margin="8,0,8,0">
+
+      <!-- 左组：Mac 交通灯 + 品牌 + 三模式 -->
+      <DockPanel Grid.Column="0" VerticalAlignment="Center">
+        <StackPanel x:Name="MacTraffic" DockPanel.Dock="Left" Orientation="Horizontal" Spacing="8"
+                    VerticalAlignment="Center" Margin="6,0,8,0" IsVisible="False">
+          <Button x:Name="TrafficClose" Classes="TrafficButton" Width="12" Height="12" Background="#FF5F57" />
+          <Button x:Name="TrafficMin" Classes="TrafficButton" Width="12" Height="12" Background="#FEBC2E" />
+          <Button x:Name="TrafficMax" Classes="TrafficButton" Width="12" Height="12" Background="#28C840" />
+        </StackPanel>
+        <TextBlock x:Name="BrandLabel" DockPanel.Dock="Left" Width="120"
+                   Text="RiceFlyme" FontFamily="华文彩云" FontSize="15"
+                   VerticalAlignment="Center" Margin="4,0,0,0"
+                   Foreground="{DynamicResource Skin.Brand}" />
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="3">
+          <Button x:Name="BtnModeOnline" Classes="GhostButton" Padding="4,0" Height="24" FontSize="12"
+                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Content="在线搜索" />
+          <Button x:Name="BtnModeLocal" Classes="GhostButton" Padding="4,0" Height="24" FontSize="12"
+                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Content="本地歌曲" />
+          <Button x:Name="BtnModePlaying" Classes="GhostButton" Padding="4,0" Height="24" FontSize="12"
+                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Content="歌曲播放" />
+          <Button x:Name="BtnModeVideo" Classes="GhostButton" Padding="4,0" Height="24" FontSize="12"
+                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Content="视频" />
+          <Button x:Name="BtnModePlaylist" Classes="GhostButton" Padding="4,0" Height="24" FontSize="12"
+                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Content="我的歌单" />
+          <Button x:Name="BtnModeDownload" Classes="GhostButton" Padding="4,0" Height="24" FontSize="12"
+                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Content="歌曲下载" />
+        </StackPanel>
+      </DockPanel>
+
+      <!-- 中组：搜索框（在线模式回车搜索，本地/播放页实时过滤） -->
+      <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center"
+                  VerticalAlignment="Center" Spacing="8">
+        <TextBlock x:Name="CountLabel" VerticalAlignment="Center" Foreground="{DynamicResource Skin.TextSecondary}" FontSize="11" />
+        <TextBox x:Name="SearchBox" Classes="SearchBox" Width="220" Height="28" VerticalAlignment="Center"
+                 PlaceholderText="输入歌曲名，回车搜索" />
+      </StackPanel>
+
+      <!-- 右组：自绘窗口按钮 + 设置 -->
+      <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right"
+                  VerticalAlignment="Center" Spacing="3">
+        <StackPanel x:Name="WinButtons" Orientation="Horizontal" Spacing="1"
+                    VerticalAlignment="Center" IsVisible="False">
+          <Button x:Name="BtnMin" Classes="TitleBarButton" Width="34" Height="24" FontSize="12" Content="—" />
+          <Button x:Name="BtnMax" Classes="TitleBarButton" Width="34" Height="24" FontSize="12" Content="▢" />
+          <Button x:Name="BtnClose" Classes="TitleBarButton TitleBarClose" Width="34" Height="24" FontSize="12" Content="✕" />
+        </StackPanel>
+        <Button x:Name="BtnExit" Classes="ExitButton" Width="32" Height="24" FontSize="13"
+                HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Content="⏻" />
+        <Button x:Name="BtnSettings" Classes="GhostButton" Width="32" Height="24" FontSize="13"
+                HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Content="⚙" />
+      </StackPanel>
+    </Grid>
+
+    <!-- 内容区宿主 -->
+    <Grid x:Name="ContentHost" Grid.Row="1" Background="{DynamicResource Skin.WindowBack}" />
+
+    <!-- 底部状态栏：音频组（上一首/播放暂停/下一首/当前歌曲/歌词/音量/静音/模式）与视频组（视频名/播放暂停/音量/全屏）按模式互斥显示。
+         面板底色 + 顶部一条分隔线，与内容区拉开层次，避免同底色下状态栏轮廓不清。Grid 本身无边框属性，分隔线用 Border 填充线。 -->
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,Auto"
+          Background="{DynamicResource Skin.PanelBack}" Margin="10,0,8,0">
+      <Border Grid.ColumnSpan="8" Height="1" VerticalAlignment="Top" HorizontalAlignment="Stretch"
+              Background="{DynamicResource Skin.Border}" />
+
+      <!-- 音频组 -->
+      <Button x:Name="BtnPrevStatus" Grid.Column="0" Classes="GhostButton" Width="28" Height="24" Padding="0"
+              FontFamily="Segoe Fluent Icons" FontSize="13" Content="&#xE892;"
+              HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
+      <Button x:Name="BtnPlayStatus" Grid.Column="1" Classes="GhostButton" Width="28" Height="24" Padding="0"
+              FontFamily="Segoe Fluent Icons" FontSize="13" Content="&#xE768;"
+              HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
+      <Button x:Name="BtnNextStatus" Grid.Column="2" Classes="GhostButton" Width="28" Height="24" Padding="0"
+              FontFamily="Segoe Fluent Icons" FontSize="13" Content="&#xE893;"
+              HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
+      <TextBlock x:Name="NowLabel" Grid.Column="3" VerticalAlignment="Center" FontSize="11" MaxWidth="230" Margin="8,0,0,0"
+                 Foreground="{DynamicResource Skin.TextPrimary}" Text="就绪" TextTrimming="CharacterEllipsis" />
+      <TextBlock x:Name="LyricStatus" Grid.Column="4" VerticalAlignment="Center" FontSize="11"
+                 HorizontalAlignment="Center" TextAlignment="Center"
+                 Foreground="{DynamicResource Skin.TextSecondary}" TextTrimming="CharacterEllipsis" />
+      <!-- 音量组：喇叭 + 滑条 + 百分比 -->
+      <StackPanel x:Name="VolumeStatusPanel" Grid.Column="5" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="8,0,0,0">
+        <Button x:Name="BtnMuteStatus" Classes="GhostButton" Width="30" Height="24" Padding="0"
+                FontFamily="Segoe Fluent Icons" FontSize="13" Content="&#xE767;"
+                HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
+        <v:ScrubBar x:Name="VolumeBar" Width="90" VerticalAlignment="Center" />
+        <TextBlock x:Name="VolText" Width="42" VerticalAlignment="Center" FontSize="11"
+                   Foreground="{DynamicResource Skin.TextSecondary}" Text="80%" />
+      </StackPanel>
+      <TextBlock x:Name="ModeLabel" Grid.Column="6" VerticalAlignment="Center" FontSize="11"
+                 Foreground="{DynamicResource Skin.TextSecondary}" Margin="16,0,10,0" />
+
+      <TextBlock x:Name="VerLabel" Grid.Column="7" VerticalAlignment="Center" FontSize="11" FontWeight="Bold"
+                 Foreground="{DynamicResource Skin.TextPrimary}" Text="v1.0.6" />
+    </Grid>
+
+  </Grid>
+</Window>

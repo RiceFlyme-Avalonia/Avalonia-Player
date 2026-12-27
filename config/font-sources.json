@@ -1,0 +1,27 @@
+[
+  {"_说明": "family 与播放器字体族名一致时覆盖其下载直链；url 留空表示暂不下载。"},
+  {
+    "family": "Microsoft YaHei",
+    "file": "msyh.ttc",
+    "systemFile": "msyh.ttc",
+    "regName": "Microsoft YaHei & Microsoft YaHei UI (TrueType)",
+    "license": "系统字体（Windows 自带，随系统授权使用）",
+    "url": ""
+  },
+  {
+    "family": "楷体",
+    "file": "simkai.ttf",
+    "systemFile": "simkai.ttf",
+    "regName": "楷体 (TrueType)",
+    "license": "系统字体（Windows 自带，随系统授权使用）",
+    "url": ""
+  },
+  {
+    "family": "华文彩云",
+    "file": "STCAIYUN.TTF",
+    "systemFile": "STCAIYUN.TTF",
+    "regName": "华文彩云 (TrueType)",
+    "license": "系统字体（Windows 自带，随系统授权使用）",
+    "url": ""
+  }
+]
