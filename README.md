@@ -77,6 +77,16 @@ Avalonia-Player/
 - 在线搜索/解析能力来自第三方公开接口，本项目不存储、不提供任何音乐版权内容；音乐的版权归原平台与权利人所有，请仅用于个人学习并遵守相关法律法规，勿用于侵权传播或商业用途。
 - FFmpeg、NAudio、TagLibSharp 等第三方组件遵循各自开源许可；字体、音效等资源版权归各自权利人所有。
 
-## 许可
 
-本仓库源码默认保留所有权利（All Rights Reserved）。欢迎学习、参考与交流；未经作者书面许可，请勿整体转载、二次发布或用于商业用途。
+<!-- SCREENSHOTS:START -->
+## 界面预览
+
+![本地歌曲与右键操作](docs/screenshots/01-main.png)
+
+<!-- SCREENSHOTS:END -->
+
+## 许可
+本项目基于 [MIT License](LICENSE) 开源，版权所有 © 2026 RiceFlyme。
+
+> 第三方组件（如 Avalonia 等 NuGet 依赖）遵循其各自许可证，具体以各依赖包内的 LICENSE 为准。
+> 媒体播放器动态链接的 FFmpeg 原生库采用 LGPL-2.1-or-later，详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
