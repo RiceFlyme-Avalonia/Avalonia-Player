@@ -23,8 +23,13 @@ public sealed class LyricLine
 /// </summary>
 public static class LyricParser
 {
-    // 匹配 [mm:ss] 或 [mm:ss.xx] / [mm:ss.xxx] 时间标签
-    private static readonly Regex TimeTag = new(@"\[(\d{1,2}):(\d{1,2})(?:[.:](\d{1,3}))?\]", RegexOptions.Compiled);
+    // 匹配 [mm:ss] 或 [mm:ss.xx] / [mm:ss.xxx] 时间标签；时间戳后允许 -1 等标志后缀（如 [00:00.00-1]）
+    private static readonly Regex TimeTag = new(@"\[(\d{1,2}):(\d{1,2})(?:[.:](\d{1,3}))?[^\]]*\]", RegexOptions.Compiled);
+
+    // lrcx 逐字歌词的行内字级时间标签（如 <00:12.345,00:13.000> 或 <00:12.345>）。
+    // 当前仅剥离标签、保留整行文本；逐字变色需字级时间源与专用渲染，暂无稳定免登录来源，不伪造逐字效果。
+    private static readonly Regex InlineWordTag =
+        new(@"<[^>]*\d{1,2}:\d{2}[^>]*>", RegexOptions.Compiled);
 
     /// <summary>解析单段 LRC 文本为时间→文本映射（同一行多个时间标签会展开）。</summary>
     private static List<LyricLine> ParseOne(string lrc)
@@ -38,7 +43,7 @@ public static class LyricParser
             var matches = TimeTag.Matches(line);
             if (matches.Count == 0) continue;
 
-            string text = TimeTag.Replace(line, "").Trim();
+            string text = InlineWordTag.Replace(TimeTag.Replace(line, ""), "").Trim();
             foreach (Match m in matches)
             {
                 int min = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);

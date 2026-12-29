@@ -81,6 +81,7 @@ public static class LyricOffsetStore
         {
             "酷我" => "kuwo:" + (t.KuwoRid ?? ""),
             "酷狗" => "kg:" + (t.KugouHash ?? ""),
+            "音乐库" => "yk:" + (t.YinyuekuId ?? ""),
             _ => "ne:" + (t.NetEaseId ?? ""),
         };
     }

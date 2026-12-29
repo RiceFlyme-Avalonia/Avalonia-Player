@@ -61,6 +61,7 @@ public static class PlaylistManager
         [JsonPropertyName("source")] public string? Source { get; set; }
         [JsonPropertyName("kuwoRid")] public string? KuwoRid { get; set; }
         [JsonPropertyName("kugouHash")] public string? KugouHash { get; set; }
+        [JsonPropertyName("yinyuekuId")] public string? YinyuekuId { get; set; }
         [JsonPropertyName("title")] public string Title { get; set; } = "";
         [JsonPropertyName("artist")] public string Artist { get; set; } = "";
         [JsonPropertyName("album")] public string Album { get; set; } = "";
@@ -214,6 +215,7 @@ public static class PlaylistManager
         {
             "酷我" => "kuwo:" + (t.KuwoRid ?? ""),
             "酷狗" => "kg:" + (t.KugouHash ?? ""),
+            "音乐库" => "yk:" + (t.YinyuekuId ?? ""),
             _ => "ne:" + (t.NetEaseId ?? ""),
         };
     }
@@ -228,6 +230,7 @@ public static class PlaylistManager
         Source = t.Source,
         KuwoRid = t.KuwoRid,
         KugouHash = t.KugouHash,
+        YinyuekuId = t.YinyuekuId,
         Title = t.Title,
         Artist = t.Artist,
         Album = t.Album,
@@ -250,6 +253,7 @@ public static class PlaylistManager
             Source = string.IsNullOrEmpty(d.Source) ? "网易云" : d.Source!,
             KuwoRid = d.KuwoRid,
             KugouHash = d.KugouHash,
+            YinyuekuId = d.YinyuekuId,
             Title = d.Title,
             Artist = d.Artist,
             Album = d.Album,

@@ -13,18 +13,20 @@ public static class MusicSearch
     /// <summary>参与歌词反查的候选上限（避免逐首拉歌词过多请求）。</summary>
     private const int LyricCheckLimit = 10;
 
-    /// <summary>聚合搜索：网易云 + 酷我 + 酷狗并行，返回带音源标识的统一列表。</summary>
+    /// <summary>聚合搜索：网易云 + 酷我 + 酷狗 + 音乐库并行，返回带音源标识的统一列表（音乐库为聚合源，排在最后）。</summary>
     public static async Task<List<SongTrack>> SearchAsync(string keyword)
     {
         var neTask = NetEaseClient.SearchAsync(keyword);
         var kuwoTask = KuwoClient.SearchAsync(keyword);
         var kugouTask = KugouClient.SearchAsync(keyword);
-        await Task.WhenAll(neTask, kuwoTask, kugouTask).ConfigureAwait(false);
+        var ykTask = YinyuekuClient.SearchAsync(keyword);
+        await Task.WhenAll(neTask, kuwoTask, kugouTask, ykTask).ConfigureAwait(false);
 
         var list = new List<SongTrack>();
         list.AddRange(neTask.Result);
         list.AddRange(kuwoTask.Result);
         list.AddRange(kugouTask.Result);
+        list.AddRange(ykTask.Result);
         return list;
     }
 

@@ -879,6 +879,7 @@ public sealed partial class MainWindow : Window
         SearchBox.Text = restored;
         _suppressFilter = false;
         ApplyPageFilter(page, restored);
+        if (page == "playing") _playingPage.RefreshLyricPosition();
 
         UpdateModeButtons();
         UpdateCount();

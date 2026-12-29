@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Net;
+using Player.Core.Local;
 using Player.Core.Models;
 using Player.Core.NetEase;
 
@@ -111,7 +112,35 @@ public sealed class DownloadManager
         string dir = settings.ResolveDownloadDir();
         Directory.CreateDirectory(dir);
 
-        // 重名追加序号
+        // 已存在同主名音频且大小与远端一致：跳过下载，直接登记为本地音乐（不重复下载、不生成序号副本）。
+        string? existingFile = await TryFindSameSizeFileAsync(dir, baseName, ext, candidates).ConfigureAwait(false);
+        if (existingFile is not null)
+        {
+            // 同一文件已有完成记录（重复点击下载）时直接复用，避免堆积“已存在，跳过”历史项。
+            var sameDone = Items.FirstOrDefault(i =>
+                i.Status == DownloadStatus.Completed &&
+                string.Equals(i.FilePath, existingFile, StringComparison.OrdinalIgnoreCase));
+            if (sameDone is not null) return sameDone;
+
+            long localLen = new FileInfo(existingFile).Length;
+            var skipped = new DownloadItem(track, Path.GetFileName(existingFile), existingFile)
+            {
+                Status = DownloadStatus.Completed,
+                TotalBytes = localLen,
+                ReceivedBytes = localLen,
+                FinishedAt = DateTime.UtcNow,
+                SkippedExisting = true,
+            };
+            OnUi(() =>
+            {
+                Items.Add(skipped);
+                Changed?.Invoke();
+            });
+            RegisterAsLocal(skipped);
+            return skipped;
+        }
+
+        // 大小不一致或无法判定时，重名追加序号，绝不覆盖已有文件
         string file = Path.Combine(dir, baseName + "." + ext);
         int n = 1;
         while (File.Exists(file))
@@ -135,6 +164,62 @@ public sealed class DownloadManager
 
         _ = Task.Run(() => RunDownloadAsync(item));
         return item;
+    }
+
+    /// <summary>
+    /// 在下载目录查找与目标主名一致、字节大小与远端完全相同的已存在音频，用于跳过重复下载。
+    /// 先匹配期望扩展名的精确文件，再匹配同主名其它受支持音频扩展名（上次真实格式可能不同）。
+    /// 远端大小取不到、本地是网页错误体或大小不一致时返回 null，调用方按重名序号下载，不覆盖用户文件。
+    /// </summary>
+    private async Task<string?> TryFindSameSizeFileAsync(
+        string dir, string baseName, string expectedExt, List<ResolvedSource> candidates)
+    {
+        try
+        {
+            // 枚举目录全部音频并按“主名完全相等”匹配（不使用 baseName.* 搜索模式，
+            // 避免歌名含 [ ] 等字符时被 .NET 当作通配符；主名不等也天然排除 “歌名 (1).mp3” 序号副本）。
+            var localFiles = new List<string>();
+            foreach (var f in Directory.EnumerateFiles(dir))
+            {
+                string fe = Path.GetExtension(f).ToLowerInvariant();
+                if (!Array.Exists(LocalLibrary.SupportedExtensions, e => e == fe)) continue;
+                if (!string.Equals(Path.GetFileNameWithoutExtension(f), baseName,
+                        StringComparison.OrdinalIgnoreCase)) continue;
+                if (!localFiles.Contains(f, StringComparer.OrdinalIgnoreCase))
+                    localFiles.Add(f);
+            }
+            if (localFiles.Count == 0) return null;
+
+            // 远端总大小：优先候选自带探测值；缺失时对各候选发 Range 探测（仅在确有本地同名文件时才请求）。
+            long remoteSize = candidates.FirstOrDefault()?.SizeBytes ?? 0;
+            if (remoteSize <= 0)
+            {
+                foreach (var c in candidates)
+                {
+                    var probe = await AudioSniffer.ProbeAsync(c.Url).ConfigureAwait(false);
+                    if (probe.IsAudio && probe.TotalBytes is long ps && ps > 0)
+                    {
+                        remoteSize = ps;
+                        break;
+                    }
+                }
+            }
+            if (remoteSize <= 0) return null; // 无法判定大小：不冒险跳过
+
+            foreach (var f in localFiles)
+            {
+                long len = new FileInfo(f).Length;
+                if (len != remoteSize) continue;
+                if (AudioSniffer.DetectFile(f) == "text") continue; // 排除“mp3 实为网页”的错误落盘
+                return f;
+            }
+            return null;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("检查已存在下载文件失败，按新下载处理", ex);
+            return null;
+        }
     }
 
     // ---------- 暂停 / 继续 / 取消 / 重试 ----------
@@ -227,7 +312,7 @@ public sealed class DownloadManager
         {
             if (rec.Track is null ||
                 (string.IsNullOrEmpty(rec.Track.NetEaseId) && string.IsNullOrEmpty(rec.Track.KuwoRid) &&
-                 string.IsNullOrEmpty(rec.Track.KugouHash))) continue;
+                 string.IsNullOrEmpty(rec.Track.KugouHash) && string.IsNullOrEmpty(rec.Track.YinyuekuId))) continue;
             // 同一任务 id 已存在则跳过，避免重复恢复
             if (Items.Any(i => i.Id == rec.Id)) continue;
 
@@ -497,7 +582,8 @@ public sealed class DownloadManager
     /// <summary>音源+曲目唯一标识，用于跨音源去重与兜底命名。</summary>
     private static string SourceKey(SongTrack track) => DownloadHistory.SourceKey(track);
 
-    /// <summary>下载完成后入库：文件路径加入手动文件列表，曲目由在线类型转为本地类型（供右键切换为“打开文件所在位置”）。</summary>
+    /// <summary>下载完成（或命中已存在同大小文件跳过）后入库：文件路径加入手动文件列表，
+    /// 曲目由在线类型转为本地类型，并用 TagLib 补全大小/格式/时长/专辑/内嵌封面，供本地页与播放页直接展示。</summary>
     private void RegisterAsLocal(DownloadItem item)
     {
         try
@@ -517,10 +603,34 @@ public sealed class DownloadManager
 
         var t = item.Track;
         t.IsLocal = true;
+        t.Source = "本地";
         t.FilePath = item.FilePath;
         t.PlayUrl = null;
         t.NetEaseId = null;
         t.KuwoRid = null;
+        t.KugouHash = null;
+        t.YinyuekuId = null;
+
+        // 用文件标签补全元数据；标题/歌手优先保留在线解析值（通常比“文件名兜底”更干净），仅缺失时才用标签。
+        try
+        {
+            var local = LocalLibrary.ReadOne(item.FilePath);
+            if (local.SizeBytes is long sz && sz > 0) t.SizeBytes = sz;
+            if (!string.IsNullOrWhiteSpace(local.Format)) t.Format = local.Format;
+            if (local.Duration > TimeSpan.Zero) t.Duration = local.Duration;
+            if (string.IsNullOrWhiteSpace(t.Album) && !string.IsNullOrWhiteSpace(local.Album))
+                t.Album = local.Album;
+            if (string.IsNullOrWhiteSpace(t.CoverUrl) && !string.IsNullOrWhiteSpace(local.CoverUrl))
+                t.CoverUrl = local.CoverUrl; // embedded:// 本地内嵌封面
+            if (string.IsNullOrWhiteSpace(t.Title) && !string.IsNullOrWhiteSpace(local.Title))
+                t.Title = local.Title;
+            if (string.IsNullOrWhiteSpace(t.Artist) && !string.IsNullOrWhiteSpace(local.Artist))
+                t.Artist = local.Artist;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("下载入库读取音频标签失败", ex);
+        }
     }
 
     /// <summary>标记失败并记录原因。</summary>

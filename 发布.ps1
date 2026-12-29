@@ -144,9 +144,23 @@ function Backup-CurrentExe {
     $backupDir = Join-Path $TargetDir 'backup'
     New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
 
-    $ver = '0.0.0'
-    $projText = [IO.File]::ReadAllText($Csproj, [Text.Encoding]::UTF8)
-    if ($projText -match '<Version>([^<]+)</Version>') { $ver = $matches[1] }
+    # 备份名必须反映“被备份旧 exe”的真实版本：-Version 已在 Publish 阶段把 csproj 升到新版本，
+    # 若直接读 csproj，会把旧 exe 误标成新版本号；优先读目标 exe 的产品版本，读不到再回退 csproj。
+    $ver = $null
+    try {
+        $vi = (Get-Item -LiteralPath $targetExe).VersionInfo
+        if (-not [string]::IsNullOrWhiteSpace($vi.ProductVersion)) {
+            $ver = ($vi.ProductVersion -split '\+')[0].Trim()
+        }
+        elseif (-not [string]::IsNullOrWhiteSpace($vi.FileVersion)) {
+            $ver = $vi.FileVersion.Trim()
+        }
+    } catch { $ver = $null }
+    if ([string]::IsNullOrWhiteSpace($ver)) {
+        $projText = [IO.File]::ReadAllText($Csproj, [Text.Encoding]::UTF8)
+        if ($projText -match '<Version>([^<]+)</Version>') { $ver = $matches[1] }
+    }
+    if ([string]::IsNullOrWhiteSpace($ver)) { $ver = '0.0.0' }
 
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     $base = [IO.Path]::GetFileNameWithoutExtension($PublishExe)
@@ -473,13 +487,16 @@ if ($Compress) {
     if ($srcDir -ne $TargetDir) {
         $stateFiles = @(
             'settings.json', 'playback-state.json', 'local-dirs.json', 'downloads.json',
-            'videos.json', 'playlists.json', 'search-history.json', 'failed-tracks.json', 'player.log'
+            'videos.json', 'playlists.json', 'search-history.json', 'failed-tracks.json',
+            'lyric-offsets.json', 'player.log'
         )
         $targetCache = Join-Path $TargetDir 'config\cache'
+        $targetImages = Join-Path $TargetDir 'config\images'
+        $targetLyrics = Join-Path $TargetDir 'config\lyrics'
         $backupDir = Join-Path $TargetDir 'backup'
         Backup-CurrentExe
-        Write-Step "转移 $PublishDir -> $TargetDir（保留用户状态文件与缓存，不同步字体缓存/备份）"
-        & C:\Windows\System32\robocopy.exe "$PublishDir" "$TargetDir" /MIR /XF $stateFiles /XD "$fontsDir" "$targetCache" "$backupDir" /NFL /NDL /NJH /NJS | Out-Null
+        Write-Step "转移 $PublishDir -> $TargetDir（保留用户状态/歌词偏移、歌词与封面归档、音频缓存及备份，不同步字体缓存）"
+        & C:\Windows\System32\robocopy.exe "$PublishDir" "$TargetDir" /MIR /XF $stateFiles /XD "$fontsDir" "$targetCache" "$targetImages" "$targetLyrics" "$backupDir" /NFL /NDL /NJH /NJS | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "robocopy 失败，退出码 $LASTEXITCODE" }
         # /XD 不同步该目录，目标上一轮残留的旧字体缓存需显式清理
         $targetFonts = Join-Path $TargetDir 'config\fonts'

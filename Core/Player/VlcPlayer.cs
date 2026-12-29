@@ -607,14 +607,20 @@ public sealed class VlcPlayer
             Lyrics = new List<LyricLine>();
             if (online)
             {
-                if (!string.IsNullOrEmpty(track.NetEaseId))
+                if (track.Source == "音乐库" && !string.IsNullOrEmpty(track.YinyuekuId))
+                {
+                    // 音乐库为聚合源，歌词/封面凭复合 id 自取；不做网易同名匹配，避免错版本封面与歌词
+                    _ = LoadLyricsAsync(track);
+                }
+                else if (!string.IsNullOrEmpty(track.NetEaseId))
                 {
                     _ = LoadLyricsAsync(track);
                     _ = NetEaseClient.FillDetailAsync(track);
                 }
                 else
                 {
-                    // 酷狗/酷我等跨源曲目：按歌名+歌手匹配网易云，命中后回填封面/写真并拉取歌词
+                    // 酷狗/酷我等跨源曲目：按歌名+歌手匹配网易云，命中后回填封面/写真并拉取歌词；
+                    // 未命中时 LoadLyricsAsync 会再用音乐库按歌名歌手严格兜底
                     _ = MatchLocalAndFillAsync(track);
                 }
                 StartOnlineLoadTimeout(token);
@@ -774,6 +780,7 @@ public sealed class VlcPlayer
         {
             "酷我" => "kuwo:" + (track.KuwoRid ?? ""),
             "酷狗" => "kg:" + (track.KugouHash ?? ""),
+            "音乐库" => "yk:" + (track.YinyuekuId ?? ""),
             _ => "ne:" + (track.NetEaseId ?? ""),
         };
         foreach (char c in Path.GetInvalidFileNameChars()) key = key.Replace(c, '_');
@@ -1040,38 +1047,35 @@ public sealed class VlcPlayer
             return;
         }
 
-        if (string.IsNullOrEmpty(track.NetEaseId)) return;
-        var (lines, original, _) = await NetEaseClient.GetLyricWithRawAsync(track.NetEaseId).ConfigureAwait(false);
-        Lyrics = lines;
-        if (lines.Count > 0) LyricStore.Save(track, original);
+        List<LyricLine>? lines = null;
+        string? original = null;
+        if (track.Source == "音乐库" && !string.IsNullOrEmpty(track.YinyuekuId))
+        {
+            // 音乐库聚合源：凭复合 id 取标准 LRC（含译文）
+            (lines, original) = await YinyuekuClient.GetLyricWithRawAsync(track.YinyuekuId).ConfigureAwait(false);
+        }
+        else if (!string.IsNullOrEmpty(track.NetEaseId))
+        {
+            (lines, original, _) = await NetEaseClient.GetLyricWithRawAsync(track.NetEaseId).ConfigureAwait(false);
+        }
+        else
+        {
+            // 酷我/酷狗等无网易 id：音乐库按歌名+歌手严格匹配兜底，避免切歌后残留上一首歌词
+            (lines, original) = await YinyuekuClient.SearchBestLyricAsync(track.Title, track.Artist).ConfigureAwait(false);
+        }
+
+        Lyrics = lines ?? new List<LyricLine>();
+        if (Lyrics.Count > 0) LyricStore.Save(track, original ?? "");
         LyricsLoaded?.Invoke(Lyrics);
     }
 
     /// <summary>本地曲在线匹配网易云：命中后回填封面/写真；本地同名 lrc 优先，否则联网拉词并落盘。</summary>
     private async Task MatchLocalAndFillAsync(SongTrack track)
     {
-        var local = LyricStore.TryLoad(track);
+        // 先尝试按歌名+歌手匹配网易云，回填 id/封面/写真；随后统一走歌词加载：
+        // 本地同名 lrc 优先，其次网易，未命中再由音乐库按歌名歌手严格兜底（并广播空列表清空旧词）。
         await NetEaseClient.MatchLocalAsync(track).ConfigureAwait(false);
-
-        if (!string.IsNullOrEmpty(track.NetEaseId))
-        {
-            if (local is null)
-            {
-                var (lines, original, _) = await NetEaseClient.GetLyricWithRawAsync(track.NetEaseId).ConfigureAwait(false);
-                Lyrics = lines;
-                if (lines.Count > 0) LyricStore.Save(track, original);
-            }
-            else
-            {
-                Lyrics = local;
-            }
-            LyricsLoaded?.Invoke(Lyrics);
-        }
-        else if (local is not null)
-        {
-            Lyrics = local;
-            LyricsLoaded?.Invoke(Lyrics);
-        }
+        await LoadLyricsAsync(track).ConfigureAwait(false);
     }
 
     /// <summary>暂停/继续切换；引擎异常只上报不抛出，避免阻塞 UI 线程。</summary>

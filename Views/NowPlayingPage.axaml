@@ -98,8 +98,15 @@
           </StackPanel>
 
           <!-- 右：歌词 -->
+          <!-- 歌词列表：用普通 StackPanel 替代默认虚拟化面板，全量生成容器，页面切走再切回时容器不被回收、
+               ScrollViewer 偏移与视口保持稳定；切回时由代码按当前行重新居中，避免上下跳动。 -->
           <ListBox x:Name="LyricList" Classes="LyricListBox" Grid.Column="1" Background="Transparent" BorderThickness="0"
                    Margin="20,0,10,0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemsPanel>
+              <ItemsPanelTemplate>
+                <StackPanel />
+              </ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
             <ListBox.ItemTemplate>
               <DataTemplate DataType="ne:LyricLine">
                 <StackPanel Margin="6,3" HorizontalAlignment="Center">

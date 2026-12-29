@@ -42,6 +42,14 @@ public static class MusicResolver
                         list.Add(new ResolvedSource(u, NormalizeFormat(GuessExt(u)), null));
                     break;
                 }
+                case "音乐库":
+                {
+                    // 音乐库为聚合源（上游多为网易/QQ 等），复合 id 内含取链/歌词/封面所需参数
+                    var ys = await YinyuekuClient
+                        .ResolveAsync(track.YinyuekuId ?? "").ConfigureAwait(false);
+                    if (ys is not null) list.Add(ys);
+                    break;
+                }
                 default:
                     list.AddRange(await NetEaseClient
                         .ResolveCandidatesAsync(track, quality).ConfigureAwait(false));

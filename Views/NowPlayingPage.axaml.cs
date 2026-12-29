@@ -83,6 +83,11 @@ public sealed partial class NowPlayingPage : UserControl, INotifyPropertyChanged
     private int _lastVolume;
     private ScrollViewer? _lyricScroll;
     private readonly TranslateTransform _queueTransform = new();
+
+    // 歌词居中：记录已居中的行，避免同一行重复写偏移；切回页面/尺寸变化时强制重新居中。
+    private int _lastCenteredIndex = -1;
+    private bool _lyricRecenterQueued;
+    private int _lyricRecenterTries;
     /// <summary>队列列表当前过滤口径（标题/歌手包含）；空串表示不过滤、绑定完整可观察队列。</summary>
     private string _queueFilter = "";
 
@@ -231,6 +236,9 @@ public sealed partial class NowPlayingPage : UserControl, INotifyPropertyChanged
         _player.PlayModeChanged += mode => Dispatcher.UIThread.Post(() => BtnMode.Content = IconForMode(mode));
         _player.PositionChanged += (cur, total) => Dispatcher.UIThread.Post(() => OnPosition(cur, total));
         _player.LyricsLoaded += _ => Dispatcher.UIThread.Post(BindLyrics);
+        // 页面每次从主窗重新挂载（Loaded）或歌词区尺寸变化后按当前行重新居中，纠正卸载重挂导致的偏移丢失。
+        LyricList.SizeChanged += OnLyricListSizeChanged;
+        Loaded += (_, _) => RefreshLyricPosition();
         _player.QueueChanged += () => Dispatcher.UIThread.Post(RefreshQueue);
         // 音量被其他入口（状态栏/托盘）改动后，回写本页滑块保持三处同步
         _player.VolumeChanged += v => Dispatcher.UIThread.Post(() =>
@@ -247,6 +255,9 @@ public sealed partial class NowPlayingPage : UserControl, INotifyPropertyChanged
         var cur = _player.Lyrics;
         if (ReferenceEquals(LyricList.ItemsSource, cur)) return;
         LyricList.ItemsSource = cur;
+        _lastCenteredIndex = -1;
+        // 新歌词绑定后等容器生成，居中到当前播放行（随后的 PositionChanged 也会兜底）。
+        Dispatcher.UIThread.Post(RefreshLyricPosition, DispatcherPriority.Background);
     }
 
     /// <summary>当前歌曲变化：更新信息、封面、写真。</summary>
@@ -264,6 +275,9 @@ public sealed partial class NowPlayingPage : UserControl, INotifyPropertyChanged
         SongArtist.Text = track.Artist;
         SongAlbum.Text = string.IsNullOrEmpty(track.Album) ? "" : $"专辑：{track.Album}";
 
+        // 音乐库搜索只给 pic_id，播放时先现取真实封面 URL（已回填则跳过），再走统一归档/内嵌加载
+        if (track.Source == "音乐库")
+            await YinyuekuClient.EnsureCoverAsync(track).ConfigureAwait(true);
         // 封面：下载后归档到 images\cover，本地曲优先嵌入音频标签
         CoverImage.Source = await ImageStore.LoadCoverAsync(track);
         // 歌手写真：酷我源多张轮流播放，归档到 images\artist
@@ -333,37 +347,99 @@ public sealed partial class NowPlayingPage : UserControl, INotifyPropertyChanged
         {
             var adjusted = cur + TimeSpan.FromSeconds(_player.LyricOffsetSec);
             int idx = LyricParser.FindIndexAt(_player.Lyrics, adjusted);
-            if (idx >= 0 && LyricList.SelectedIndex != idx)
+            if (idx >= 0)
             {
-                LyricList.SelectedIndex = idx;
-                CenterLyric(idx);
+                // 选中高亮始终同步；页面不可见（被切走/尚未布局）时不写滚动偏移，
+                // 避免 viewport=0 算出错误位置，切回时由 RefreshLyricPosition 统一校正。
+                if (LyricList.SelectedIndex != idx) LyricList.SelectedIndex = idx;
+                if (IsVisible && idx != _lastCenteredIndex)
+                {
+                    if (CenterLyric(idx)) _lastCenteredIndex = idx;
+                    else ScheduleLyricRecenter();
+                }
             }
         }
     }
 
-    /// <summary>把指定歌词行滚动到歌词区垂直居中（虚拟化容器未生成时先滚入再居中）。</summary>
-    private void CenterLyric(int index)
+    /// <summary>把指定歌词行滚动到歌词区垂直居中；容器/视口尚未就绪时返回 false 并安排布局后重试。</summary>
+    private bool CenterLyric(int index)
     {
-        if (index < 0 || index >= _player.Lyrics.Count) return;
+        if (index < 0 || index >= _player.Lyrics.Count) return false;
         _lyricScroll ??= LyricList.FindDescendantOfType<ScrollViewer>();
-        if (_lyricScroll is null) return;
+        if (_lyricScroll is null)
+        {
+            ScheduleLyricRecenter();
+            return false;
+        }
 
         if (LyricList.ContainerFromIndex(index) is not Control container)
         {
-            LyricList.ScrollIntoView(_player.Lyrics[index]);
-            Dispatcher.UIThread.Post(() => CenterLyric(index), DispatcherPriority.Background);
-            return;
+            // 容器尚未生成（首次绑定/布局未完成）：不调用 ScrollIntoView（会先滚到边缘造成跳动），
+            // 等布局完成后重试。歌词列表已禁用虚拟化，正常下一帧容器即存在。
+            ScheduleLyricRecenter();
+            return false;
         }
 
         Point? rel = container.TranslatePoint(new Point(0, 0), _lyricScroll);
-        if (rel is null) return;
+        if (rel is null)
+        {
+            ScheduleLyricRecenter();
+            return false;
+        }
 
         double viewport = _lyricScroll.Viewport.Height;
+        if (viewport <= 0)
+        {
+            ScheduleLyricRecenter();
+            return false;
+        }
+
         double maxOffset = Math.Max(0, _lyricScroll.Extent.Height - viewport);
         double target = _lyricScroll.Offset.Y + rel.Value.Y
             + container.Bounds.Height / 2.0 - viewport / 2.0;
         _lyricScroll.Offset = new Vector(
             _lyricScroll.Offset.X, Math.Clamp(target, 0, maxOffset));
+        return true;
+    }
+
+    /// <summary>歌词区尺寸变化（窗口缩放、队列展开导致行高/宽度变化）后把当前行重新居中。</summary>
+    private void OnLyricListSizeChanged(object? sender, SizeChangedEventArgs e)
+    {
+        if (e.HeightChanged || e.WidthChanged) ScheduleLyricRecenter();
+    }
+
+    /// <summary>页面重新显示/切回时强制按当前行重新居中，纠正控件卸载重挂后偏移丢失或被重置。</summary>
+    public void RefreshLyricPosition()
+    {
+        _lastCenteredIndex = -1;
+        _lyricRecenterTries = 0; // 每次切回/重新绑定给完整的布局重试预算
+        _lyricScroll = null; // 重新查找模板内 ScrollViewer，避免跨卸载缓存失效引用
+        ScheduleLyricRecenter();
+    }
+
+    /// <summary>合并到 UI 后台优先级执行一次居中；布局未就绪时有限重试，避免高频回调重复排版。</summary>
+    private void ScheduleLyricRecenter()
+    {
+        if (_lyricRecenterQueued) return;
+        _lyricRecenterQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _lyricRecenterQueued = false;
+            if (!IsVisible) return;
+
+            int idx = LyricList.SelectedIndex;
+            if (idx < 0) return; // 尚无选中行，等下一次 PositionChanged
+
+            if (CenterLyric(idx))
+            {
+                _lastCenteredIndex = idx;
+                _lyricRecenterTries = 0;
+            }
+            else if (++_lyricRecenterTries <= 30)
+            {
+                ScheduleLyricRecenter();
+            }
+        }, DispatcherPriority.Background);
     }
 
     /// <summary>

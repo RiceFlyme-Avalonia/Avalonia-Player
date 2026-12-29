@@ -52,6 +52,7 @@ public static class FailedTrackStore
         {
             "酷我" when !string.IsNullOrEmpty(t.KuwoRid) => "kuwo:" + t.KuwoRid,
             "酷狗" when !string.IsNullOrEmpty(t.KugouHash) => "kg:" + t.KugouHash,
+            "音乐库" when !string.IsNullOrEmpty(t.YinyuekuId) => "yk:" + t.YinyuekuId,
             _ when !string.IsNullOrEmpty(t.NetEaseId) => "ne:" + t.NetEaseId,
             _ => "meta:" + Norm(t.Title) + "|" + Norm(t.Artist) + "|"
                  + (int)Math.Round(t.Duration.TotalSeconds),

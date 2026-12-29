@@ -84,6 +84,19 @@ public sealed class DownloadItem : INotifyPropertyChanged
     /// <summary>完成时间（UTC，可空）。</summary>
     public DateTime? FinishedAt { get; set; }
 
+    private bool _skippedExisting;
+    /// <summary>是否因目标文件已存在且大小与远端一致而跳过下载（状态显示“已存在，跳过”）。</summary>
+    public bool SkippedExisting
+    {
+        get => _skippedExisting;
+        set
+        {
+            if (_skippedExisting == value) return;
+            _skippedExisting = value;
+            Raise(nameof(StatusText));
+        }
+    }
+
     public DownloadItem(SongTrack track, string fileName, string filePath)
     {
         Track = track;
@@ -114,7 +127,7 @@ public sealed class DownloadItem : INotifyPropertyChanged
         DownloadStatus.Queued => "排队中",
         DownloadStatus.Downloading => "下载中",
         DownloadStatus.Paused => "已暂停",
-        DownloadStatus.Completed => "已完成",
+        DownloadStatus.Completed => SkippedExisting ? "已存在，跳过" : "已完成",
         DownloadStatus.Failed => "失败",
         DownloadStatus.Canceled => "已取消",
         _ => "",
