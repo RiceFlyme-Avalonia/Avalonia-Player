@@ -64,6 +64,9 @@ public class LocalPage : UserControl
     /// <summary>当前显示数量文本（状态栏用）。</summary>
     public string CountText => _filtered.Count > 0 ? $"共 {_filtered.Count} 首" : "";
 
+    /// <summary>最近一次扫描被跳过的加密音频文件数（.kgm/.kgg 等），供手动添加/扫描后提示。</summary>
+    public int LastEncryptedSkipped { get; private set; }
+
     public LocalPage()
     {
         // 初始视图从设置恢复（校验合法值）
@@ -188,7 +191,8 @@ public class LocalPage : UserControl
             () => _batchMode,
             ShowInfo,
             DeleteFile,
-            RemoveTrackSingle);
+            RemoveTrackSingle,
+            () => _ = DeleteCheckedWithFilesAsync());
     }
 
     /// <summary>仅从列表删除曲目（保留磁盘文件）：摘内存列表、手动文件移除、记入忽略列表。</summary>
@@ -584,16 +588,34 @@ public class LocalPage : UserControl
         });
         if (files.Count == 0) return;
 
+        await AddExternalFilesAsync(files.Select(f => f.Path.LocalPath));
+    }
+
+    /// <summary>
+    /// 把外部传入的本地文件（资源管理器右键菜单等）并入 settings.手动文件（| 分隔、去重保序），
+    /// 保存后立即重新扫描。供右键“添加到本地歌曲”复用。
+    /// </summary>
+    public async Task AddExternalFilesAsync(IEnumerable<string> paths)
+    {
+        var incoming = paths
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => p.Trim())
+            .Where(System.IO.File.Exists)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (incoming.Count == 0) return;
+
         var settings = SettingsStore.Load();
         var existing = settings.手动文件.Split(
             '|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var f in files)
-            existing.Add(f.Path.LocalPath);
+        foreach (var f in incoming)
+            existing.Add(f);
 
         settings.手动文件 = string.Join("|", existing);
         SettingsStore.Save(settings);
         await Scan();
+        await NotifyEncryptedSkippedAsync();
     }
 
     /// <summary>打开自动扫描弹窗；确认后规则已保存，立即重新扫描。</summary>
@@ -602,7 +624,26 @@ public class LocalPage : UserControl
         if (TopLevel.GetTopLevel(this) is not Window owner) return;
         var settings = SettingsStore.Load();
         bool confirmed = await ScanFolderDialog.ShowAsync(owner, settings);
-        if (confirmed) await Scan();
+        if (confirmed)
+        {
+            await Scan();
+            await NotifyEncryptedSkippedAsync();
+        }
+    }
+
+    /// <summary>手动添加/扫描后，若有加密格式文件被过滤，弹一次说明（启动自动扫描不调用）。</summary>
+    private async Task NotifyEncryptedSkippedAsync()
+    {
+        if (LastEncryptedSkipped <= 0) return;
+        if (TopLevel.GetTopLevel(this) is not Window owner) return;
+
+        int n = LastEncryptedSkipped;
+        await ConfirmDialog.ShowAsync(
+            owner,
+            "已跳过加密音频",
+            $"本次有 {n} 个加密格式文件（如 .kgm.flac、.kgg.flac、.kgma、.vpr 等）无法解码播放，" +
+            "已在扫描阶段自动跳过、不会加入歌曲列表。这类文件通常受 DRM 保护，请使用对应平台的正版客户端下载。",
+            "知道了");
     }
 
     /// <summary>
@@ -620,8 +661,10 @@ public class LocalPage : UserControl
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var filter = LocalLibrary.BuildFilter(settings.扫描时长, settings.扫描格式);
 
-        var scanned = await Task.Run(() => LocalLibrary.Scan(dirs, filter));
-        var manual = await Task.Run(() => LocalLibrary.ReadFiles(manualFiles));
+        int encryptedScan = 0, encryptedManual = 0;
+        var scanned = await Task.Run(() => LocalLibrary.Scan(dirs, filter, out encryptedScan));
+        var manual = await Task.Run(() => LocalLibrary.ReadFiles(manualFiles, out encryptedManual));
+        LastEncryptedSkipped = encryptedScan + encryptedManual;
 
         var merged = new List<SongTrack>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -745,6 +788,50 @@ public class LocalPage : UserControl
             .Distinct()
             .ToList();
         if (checkedTracks.Count == 0) return;
+        RemoveTracks(checkedTracks);
+    }
+
+    /// <summary>
+    /// 批量删除勾选并可同时删除磁盘文件（与单曲“删除(包含文件)”口径一致）。
+    /// 确认框默认勾选“删除文件”，用户可取消改为仅从列表移除；文件被占用/无权限时仍摘除列表。
+    /// </summary>
+    private async Task DeleteCheckedWithFilesAsync()
+    {
+        var checkedTracks = _detailView.CheckedItems()
+            .Concat(_folderDetail.CheckedItems())
+            .Distinct()
+            .ToList();
+        if (checkedTracks.Count == 0) return;
+
+        int fileCount = checkedTracks.Count(t =>
+            !string.IsNullOrEmpty(t.FilePath) && System.IO.File.Exists(t.FilePath));
+
+        var (ok, deleteFiles) = await ConfirmDialog.ShowAsync(
+            TopLevel.GetTopLevel(this) as Window,
+            "批量删除勾选",
+            $"共勾选 {checkedTracks.Count} 首（其中 {fileCount} 个本地文件）。\n" +
+            "默认同时删除磁盘文件且不可恢复；取消勾选则仅从列表移除（文件保留）。",
+            "删除",
+            "同时删除磁盘上的文件（不可恢复）",
+            checkboxDefault: true,
+            danger: true);
+        if (!ok) return;
+
+        if (deleteFiles)
+        {
+            foreach (var t in checkedTracks)
+            {
+                if (string.IsNullOrEmpty(t.FilePath)) continue;
+                try
+                {
+                    if (System.IO.File.Exists(t.FilePath)) System.IO.File.Delete(t.FilePath);
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Warn("批量删除磁盘文件失败：" + t.FilePath, ex);
+                }
+            }
+        }
         RemoveTracks(checkedTracks);
     }
 

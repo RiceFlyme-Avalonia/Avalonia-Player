@@ -37,7 +37,8 @@
              ContainerPrepared="OnContainerPrepared">
       <ListBox.ItemTemplate>
         <DataTemplate DataType="m:SongTrack">
-          <Grid MinHeight="30" ColumnDefinitions="34,*,140,150,64,64,76,60">
+          <Grid MinHeight="30" ColumnDefinitions="34,*,140,150,64,64,76,60"
+                Opacity="{Binding FailOpacity}">
             <CheckBox Grid.Column="0" IsChecked="{Binding IsChecked}" IsVisible="{Binding ShowCheckbox}"
                       HorizontalAlignment="Center" VerticalAlignment="Center" />
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="8,0">

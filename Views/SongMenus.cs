@@ -87,7 +87,8 @@ public static class SongMenus
         Func<bool>? batchState = null,
         Action<SongTrack>? viewInfo = null,
         Action<SongTrack>? deleteFile = null,
-        Action<SongTrack>? removeTrack = null)
+        Action<SongTrack>? removeTrack = null,
+        Action? deleteCheckedWithFiles = null)
     {
         var menu = new ContextMenu();
 
@@ -114,6 +115,8 @@ public static class SongMenus
         MenuItem batchItem = Item("批量操作", toggleBatch, IconFont.BatchEnter);
         MenuItem dedupItem = Item("一键去重", dedup, IconFont.Dedup);
         MenuItem delItem = Item("批量删除勾选", deleteChecked, IconFont.Delete);
+        MenuItem delFileItem = Item("批量删除勾选(包含文件)", deleteCheckedWithFiles, IconFont.Delete);
+        delFileItem.IsVisible = false;
         MenuItem deleteFileItem = Item("删除(包含文件)", () => With(current, t => deleteFile?.Invoke(t)), IconFont.Delete);
         if (toggleBatch is not null)
         {
@@ -121,6 +124,7 @@ public static class SongMenus
             menu.Items.Add(batchItem);
             menu.Items.Add(dedupItem);
             menu.Items.Add(delItem);
+            if (deleteCheckedWithFiles is not null) menu.Items.Add(delFileItem);
             if (deleteFile is not null) menu.Items.Add(deleteFileItem);
         }
 
@@ -180,6 +184,7 @@ public static class SongMenus
             // 批量专属项仅批量态显示
             dedupItem.IsVisible = on;
             delItem.IsVisible = on;
+            delFileItem.IsVisible = on && deleteCheckedWithFiles is not null;
         };
 
         return menu;

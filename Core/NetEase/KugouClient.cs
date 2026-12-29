@@ -105,7 +105,10 @@ public static class KugouClient
             string playUrl = GetString(root, "url").Replace("\\/", "/");
             if (errcode != 0 || string.IsNullOrEmpty(playUrl)) return null;
             if (!playUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return null;
-            return await Http.GetFinalUriAsync(playUrl).ConfigureAwait(false);
+            string final = await Http.GetFinalUriAsync(playUrl).ConfigureAwait(false);
+            // 内容级校验：错误页/非音频直链不放行
+            var probe = await AudioSniffer.ProbeAsync(final).ConfigureAwait(false);
+            return probe.IsAudio ? (probe.FinalUri ?? final) : null;
         }
         catch { return null; }
     }

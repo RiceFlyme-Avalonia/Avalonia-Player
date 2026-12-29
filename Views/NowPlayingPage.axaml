@@ -145,12 +145,10 @@
           </ListBox.ItemsPanel>
           <ListBox.ItemTemplate>
             <DataTemplate DataType="m:SongTrack">
-              <StackPanel Margin="10,4">
+              <StackPanel Margin="10,4" Opacity="{Binding FailOpacity}">
                 <TextBlock Text="{Binding Title}" FontSize="12" TextTrimming="CharacterEllipsis"
-                           Opacity="{Binding FailOpacity}"
                            Foreground="{DynamicResource Skin.TextPrimary}" />
                 <TextBlock Text="{Binding Artist}" FontSize="10" TextTrimming="CharacterEllipsis"
-                           Opacity="{Binding FailOpacity}"
                            Foreground="{DynamicResource Skin.TextSecondary}" />
               </StackPanel>
             </DataTemplate>

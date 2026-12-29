@@ -37,6 +37,8 @@ public sealed class DownloadManager
 
     /// <summary>每个任务的运行控制：取消令牌源与“暂停/取消”意图。</summary>
     private readonly Dictionary<string, TaskControl> _controls = new();
+    /// <summary>每个任务解析出的多候选直链（内容无效/下载失败时轮换），按任务 Id 关联。</summary>
+    private readonly Dictionary<string, List<ResolvedSource>> _candidates = new();
     private readonly object _controlLock = new();
     private readonly object _saveLock = new();
 
@@ -91,13 +93,16 @@ public sealed class DownloadManager
 
         var settings = SettingsStore.Load();
 
-        // 1. 按所选下载音质解析直链（不复用播放缓存的低音质直链，避免下载到标准 MP3）
-        string? url = await MusicResolver.ResolveAsync(track, settings.下载音质).ConfigureAwait(false);
-        if (string.IsNullOrEmpty(url)) return null;
-        track.PlayUrl = url;
+        // 1. 按所选下载音质解析全部候选直链（已做内容校验，不复用播放缓存的低音质直链）
+        var candidates = await MusicResolver
+            .ResolveCandidatesAsync(track, settings.下载音质).ConfigureAwait(false);
+        if (candidates.Count == 0) return null;
+        var first = candidates[0];
+        track.PlayUrl = first.Url;
 
-        // 2. 推断扩展名
-        string ext = InferExtension(url);
+        // 2. 推断扩展名：优先探测到的真实格式（魔数），其次 URL 扩展名
+        string ext = MusicResolver.NormalizeFormat(
+            string.IsNullOrWhiteSpace(first.Format) ? InferExtension(first.Url) : first.Format);
 
         // 3. 按设置构建文件名（清洗非法字符）
         string baseName = BuildBaseName(track, settings.下载命名);
@@ -116,7 +121,11 @@ public sealed class DownloadManager
         }
 
         var item = new DownloadItem(track, Path.GetFileName(file), file);
-        lock (_controlLock) _controls[item.Id] = new TaskControl();
+        lock (_controlLock)
+        {
+            _controls[item.Id] = new TaskControl();
+            _candidates[item.Id] = candidates;
+        }
         // 集合变更 marshal 到 UI 线程（StartAsync 可能因 ConfigureAwait(false) 处于后台线程）
         OnUi(() =>
         {
@@ -175,6 +184,8 @@ public sealed class DownloadManager
         item.ReceivedBytes = 0;
         item.TotalBytes = 0;
         item.ErrorMessage = null;
+        // 重试时丢弃旧候选，重新解析最新音源（旧直链可能已失效）
+        lock (_controlLock) _candidates.Remove(item.Id);
         ReplaceControl(item);
         _ = Task.Run(() => RunDownloadAsync(item));
     }
@@ -258,8 +269,9 @@ public sealed class DownloadManager
     // ---------- 下载核心循环 ----------
 
     /// <summary>
-    /// 执行下载：根据本地半成品大小发 Range 请求实现断点续传，流式分块写入并更新进度/速度。
-    /// 取消时按意图区分暂停（保留）与取消（删除）。
+    /// 执行下载：优先使用启动时解析的多候选直链；单个候选网络异常、落盘内容为网页/错误页或
+    /// 长度残缺时自动换下一个候选重试。断点续传仅用于同一候选的网络中断；切换候选会删除半成品
+    /// 从头下载，避免不同来源字节拼接损坏。取消时按意图区分暂停（保留）与取消（删除）。
     /// </summary>
     private async Task RunDownloadAsync(DownloadItem item)
     {
@@ -267,122 +279,216 @@ public sealed class DownloadManager
         if (ctl is null) return;
         var token = ctl.Cts.Token;
 
-        string? url = item.Track.PlayUrl;
-        if (string.IsNullOrEmpty(url))
+        // 候选列表：优先启动时解析结果；继续/重试/恢复场景重新解析
+        List<ResolvedSource> candidates;
+        lock (_controlLock)
+        {
+            if (!_candidates.TryGetValue(item.Id, out var cached) || cached.Count == 0)
+                cached = null;
+            candidates = cached ?? new List<ResolvedSource>();
+        }
+        if (candidates.Count == 0)
         {
             string dlQuality = SettingsStore.Load().下载音质;
-            url = await MusicResolver.ResolveAsync(item.Track, dlQuality).ConfigureAwait(false);
-            if (string.IsNullOrEmpty(url))
+            candidates = await MusicResolver
+                .ResolveCandidatesAsync(item.Track, dlQuality).ConfigureAwait(false);
+        }
+        if (candidates.Count == 0 && !string.IsNullOrWhiteSpace(item.Track.PlayUrl))
+            candidates.Add(new ResolvedSource(item.Track.PlayUrl, InferExtension(item.Track.PlayUrl), null));
+        if (candidates.Count == 0)
+        {
+            MarkFailed(item, "无法获取下载地址");
+            return;
+        }
+
+        bool switched = false;
+        for (int ci = 0; ci < candidates.Count; ci++)
+        {
+            if (token.IsCancellationRequested) break;
+            var cand = candidates[ci];
+            item.Track.PlayUrl = cand.Url;
+
+            try
             {
-                MarkFailed(item, "无法获取下载地址");
+                // 切换到下一候选：旧半成品来自另一来源，删除后从头下载
+                if (switched) TryDelete(item.FilePath);
+
+                bool completed = await DownloadOnceAsync(item, cand.Url, token, resume: !switched)
+                    .ConfigureAwait(false);
+                if (!completed) return; // 暂停/取消已在内部收尾
+
+                // 落盘内容校验：网页/JSON/XML 错误体删除并换下一候选（防止“mp3 实为网页”）
+                string? kind = AudioSniffer.DetectFile(item.FilePath);
+                if (kind == "text")
+                {
+                    TryDelete(item.FilePath);
+                    switched = true;
+                    continue;
+                }
+
+                // 长度完整性：声明总大小已知但实际偏小，视为残缺，换候选重下
+                var fi = new FileInfo(item.FilePath);
+                if (item.TotalBytes > 0 && fi.Length < item.TotalBytes)
+                {
+                    TryDelete(item.FilePath);
+                    switched = true;
+                    continue;
+                }
+
+                // 真实格式与文件名扩展名不一致时对齐（如 .mp3 实际是 m4a/flac）
+                if (kind is not null && kind != "text") AlignExtension(item, kind);
+
+                item.SpeedBytesPerSec = 0;
+                if (item.TotalBytes > 0) item.ReceivedBytes = item.TotalBytes;
+                item.Status = DownloadStatus.Completed;
+                item.FinishedAt = DateTime.UtcNow;
+                lock (_controlLock)
+                {
+                    _controls.Remove(item.Id);
+                    _candidates.Remove(item.Id);
+                }
+                RegisterAsLocal(item);
+                Changed?.Invoke();
                 return;
             }
-            item.Track.PlayUrl = url;
-        }
-
-        try
-        {
-            // 起点：本地半成品大小
-            long startPos = 0;
-            if (File.Exists(item.FilePath))
-                startPos = new FileInfo(item.FilePath).Length;
-
-            using var handler = new SocketsHttpHandler
+            catch (OperationCanceledException)
             {
-                AllowAutoRedirect = true,
-                MaxAutomaticRedirections = 8,
-            };
-            using var client = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(5) };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36");
-
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            if (startPos > 0)
-                request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(startPos, null);
-
-            using var response = await client.SendAsync(
-                request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
-
-            bool append;
-            long total;
-            if (response.StatusCode == HttpStatusCode.PartialContent)
-            {
-                // 206：服务器支持断点，追加写入
-                append = true;
-                long? remain = response.Content.Headers.ContentLength;
-                total = startPos + (remain ?? 0);
-            }
-            else
-            {
-                // 200 或其他：服务器忽略 Range，从头覆盖下载
-                response.EnsureSuccessStatusCode();
-                append = false;
-                startPos = 0;
-                total = response.Content.Headers.ContentLength ?? 0;
-            }
-
-            item.TotalBytes = total;
-            item.ReceivedBytes = startPos;
-            item.Status = DownloadStatus.Downloading;
-
-            await using (var src = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false))
-            await using (var fs = new FileStream(
-                item.FilePath,
-                append ? FileMode.Append : FileMode.Create,
-                FileAccess.Write, FileShare.None,
-                bufferSize: 81920, useAsync: true))
-            {
-                var buffer = new byte[81920];
-                long received = startPos;
-                var lastTick = DateTime.UtcNow;
-                long lastBytes = received;
-
-                int read;
-                while ((read = await src.ReadAsync(buffer.AsMemory(0, buffer.Length), token)
-                    .ConfigureAwait(false)) > 0)
+                // 暂停意图 → 保留半成品；否则按取消删除
+                if (ctl.PauseIntent)
                 {
-                    await fs.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
-                    received += read;
-                    item.ReceivedBytes = received;
-
-                    // 每约 0.5 秒更新一次瞬时速度
-                    var now = DateTime.UtcNow;
-                    double elapsed = (now - lastTick).TotalSeconds;
-                    if (elapsed >= 0.5)
-                    {
-                        item.SpeedBytesPerSec = (received - lastBytes) / elapsed;
-                        lastTick = now;
-                        lastBytes = received;
-                    }
+                    item.SpeedBytesPerSec = 0;
+                    item.Status = DownloadStatus.Paused;
+                    Changed?.Invoke();
+                }
+                else
+                {
+                    FinalizeCanceled(item);
+                }
+                return;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn($"下载异常（候选 {ci + 1}/{candidates.Count}）：{item.Title} — {ex.Message}");
+                switched = true;
+                TryDelete(item.FilePath);
+                if (ci >= candidates.Count - 1)
+                {
+                    MarkFailed(item, ex.Message);
+                    return;
                 }
             }
-
-            // 完成：若总大小已知则对齐，标记完成
-            item.SpeedBytesPerSec = 0;
-            if (item.TotalBytes > 0) item.ReceivedBytes = item.TotalBytes;
-            item.Status = DownloadStatus.Completed;
-            item.FinishedAt = DateTime.UtcNow;
-            lock (_controlLock) _controls.Remove(item.Id);
-            RegisterAsLocal(item);
-            Changed?.Invoke();
         }
-        catch (OperationCanceledException)
+
+        // 所有候选均未成功（取消已在 catch 处理，此处兜底标记失败）
+        if (item.Status is not (DownloadStatus.Completed or DownloadStatus.Paused or DownloadStatus.Canceled))
+            MarkFailed(item, "所有音源下载均失败，或返回的不是有效音频文件");
+    }
+
+    /// <summary>
+    /// 单次 HTTP 流式下载（支持 Range 断点续传），把字节写入 item.FilePath 并更新进度/速度。
+    /// 正常读完返回 true；暂停/取消通过 OperationCanceledException 抛出，由调用方区分处理。
+    /// </summary>
+    private async Task<bool> DownloadOnceAsync(DownloadItem item, string url, CancellationToken token, bool resume)
+    {
+        long startPos = 0;
+        if (resume && File.Exists(item.FilePath))
+            startPos = new FileInfo(item.FilePath).Length;
+
+        using var handler = new SocketsHttpHandler
         {
-            // 暂停意图 → 保留半成品；否则按取消删除
-            if (ctl.PauseIntent)
+            AllowAutoRedirect = true,
+            MaxAutomaticRedirections = 8,
+        };
+        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(5) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36");
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (startPos > 0)
+            request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(startPos, null);
+
+        using var response = await client.SendAsync(
+            request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+
+        bool append;
+        long total;
+        if (response.StatusCode == HttpStatusCode.PartialContent)
+        {
+            // 206：服务器支持断点，追加写入
+            append = true;
+            long? remain = response.Content.Headers.ContentLength;
+            total = startPos + (remain ?? 0);
+        }
+        else
+        {
+            // 200 或其他：服务器忽略 Range，从头覆盖下载
+            response.EnsureSuccessStatusCode();
+            append = false;
+            startPos = 0;
+            total = response.Content.Headers.ContentLength ?? 0;
+        }
+
+        item.TotalBytes = total;
+        item.ReceivedBytes = startPos;
+        item.Status = DownloadStatus.Downloading;
+
+        await using (var src = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false))
+        await using (var fs = new FileStream(
+            item.FilePath,
+            append ? FileMode.Append : FileMode.Create,
+            FileAccess.Write, FileShare.None,
+            bufferSize: 81920, useAsync: true))
+        {
+            var buffer = new byte[81920];
+            long received = startPos;
+            var lastTick = DateTime.UtcNow;
+            long lastBytes = received;
+
+            int read;
+            while ((read = await src.ReadAsync(buffer.AsMemory(0, buffer.Length), token)
+                .ConfigureAwait(false)) > 0)
             {
-                item.SpeedBytesPerSec = 0;
-                item.Status = DownloadStatus.Paused;
-                Changed?.Invoke();
+                await fs.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
+                received += read;
+                item.ReceivedBytes = received;
+
+                // 每约 0.5 秒更新一次瞬时速度
+                var now = DateTime.UtcNow;
+                double elapsed = (now - lastTick).TotalSeconds;
+                if (elapsed >= 0.5)
+                {
+                    item.SpeedBytesPerSec = (received - lastBytes) / elapsed;
+                    lastTick = now;
+                    lastBytes = received;
+                }
             }
-            else
-            {
-                FinalizeCanceled(item);
-            }
+        }
+        return true;
+    }
+
+    /// <summary>下载完成后按真实音频格式校正文件名扩展名（魔数探测），同步任务显示名与路径。</summary>
+    private static void AlignExtension(DownloadItem item, string format)
+    {
+        try
+        {
+            string ext = MusicResolver.NormalizeFormat(format);
+            string cur = Path.GetExtension(item.FilePath).TrimStart('.').ToLowerInvariant();
+            if (string.Equals(cur, ext, StringComparison.OrdinalIgnoreCase)) return;
+
+            string dir = Path.GetDirectoryName(item.FilePath) ?? "";
+            string baseName = Path.GetFileNameWithoutExtension(item.FilePath);
+            string target = Path.Combine(dir, baseName + "." + ext);
+            int n = 1;
+            while (File.Exists(target))
+                target = Path.Combine(dir, baseName + " (" + n++ + ")." + ext);
+
+            File.Move(item.FilePath, target);
+            item.FilePath = target;
+            item.FileName = Path.GetFileName(target);
         }
         catch (Exception ex)
         {
-            MarkFailed(item, ex.Message);
+            AppLog.Warn("下载文件扩展名校正失败（不影响播放）", ex);
         }
     }
 

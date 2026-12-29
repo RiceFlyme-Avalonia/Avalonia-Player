@@ -46,7 +46,9 @@ internal static class Program
         _instanceMutex = new Mutex(true, "RiceFlyme_Player_SingleInstance", out bool createdNew);
         if (!createdNew)
         {
-            // 重复运行：不直接退出，先通过命名事件通知首实例把主窗口调出，再结束第二实例。
+            // 重复运行：带命令行参数（资源管理器右键菜单）时先经命名管道转发给首实例执行，
+            // 再通过命名事件通知首实例把主窗口调出，最后结束第二实例。
+            if (args.Length > 0) InstanceManager.SendCommand(args);
             InstanceManager.SignalExisting();
             return 0;
         }

@@ -64,8 +64,23 @@
       </StackPanel>
     </Grid>
 
-    <!-- 内容区宿主 -->
-    <Grid x:Name="ContentHost" Grid.Row="1" Background="{DynamicResource Skin.WindowBack}" />
+    <!-- 内容区宿主：外层 Grid 承载居中的“无有效音源”提示浮层。
+         提示放在 ContentHost 外层，切换页面时 ContentHost.Children.Clear() 不会移除它。 -->
+    <Grid Grid.Row="1" Background="{DynamicResource Skin.WindowBack}">
+      <Grid x:Name="ContentHost" />
+      <Border x:Name="NoSourceHint" IsVisible="False" IsHitTestVisible="False" ZIndex="20"
+              HorizontalAlignment="Center" VerticalAlignment="Center"
+              Background="#ECECEC" BorderBrush="#D0D0D0" BorderThickness="1" CornerRadius="8"
+              Padding="24,15" BoxShadow="0 8 28 0 #33000000">
+        <StackPanel Orientation="Horizontal" Spacing="10">
+          <TextBlock Text="&#xE7BA;" FontFamily="Segoe Fluent Icons" FontSize="17"
+                     Foreground="#8A8A8A" VerticalAlignment="Center" />
+          <TextBlock x:Name="NoSourceHintText" Text="无有效音源，无法播放"
+                     FontSize="14" FontWeight="SemiBold" Foreground="#5A5A5A"
+                     VerticalAlignment="Center" />
+        </StackPanel>
+      </Border>
+    </Grid>
 
     <!-- 底部状态栏：音频组（上一首/播放暂停/下一首/当前歌曲/歌词/音量/静音/模式）与视频组（视频名/播放暂停/音量/全屏）按模式互斥显示。
          面板底色 + 顶部一条分隔线，与内容区拉开层次，避免同底色下状态栏轮廓不清。Grid 本身无边框属性，分隔线用 Border 填充线。 -->
@@ -102,7 +117,7 @@
                  Foreground="{DynamicResource Skin.TextSecondary}" Margin="16,0,10,0" />
 
       <TextBlock x:Name="VerLabel" Grid.Column="7" VerticalAlignment="Center" FontSize="11" FontWeight="Bold"
-                 Foreground="{DynamicResource Skin.TextPrimary}" Text="v1.0.6" />
+                 Foreground="{DynamicResource Skin.TextPrimary}" Text="v1.0.14" />
     </Grid>
 
   </Grid>

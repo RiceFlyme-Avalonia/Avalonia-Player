@@ -183,7 +183,7 @@ public sealed partial class NowPlayingPage : UserControl, INotifyPropertyChanged
         // ---------- 正在播放列表：双击切换 ----------
         QueueList.DoubleTapped += (_, _) =>
         {
-            if (QueueList.SelectedIndex >= 0) _player.PlayAt(QueueList.SelectedIndex);
+            if (QueueList.SelectedIndex >= 0) _player.PlayAt(QueueList.SelectedIndex, true);
         };
 
         // ---------- 队列右键：选中所在行 + 空白区不弹 ----------
@@ -418,7 +418,7 @@ public sealed partial class NowPlayingPage : UserControl, INotifyPropertyChanged
         {
             if (ReferenceEquals(_player.Queue[i], track))
             {
-                _player.PlayAt(i);
+                _player.PlayAt(i, true);
                 return;
             }
         }

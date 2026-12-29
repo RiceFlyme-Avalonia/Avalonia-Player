@@ -154,6 +154,20 @@
       <Setter Property="Foreground" Value="{DynamicResource Skin.AccentText}" />
     </Style>
 
+    <!-- 红色危险按钮：用于删除文件等不可恢复操作 -->
+    <Style Selector="Button.DangerButton">
+      <Setter Property="Background" Value="#C0392B" />
+      <Setter Property="Foreground" Value="White" />
+    </Style>
+    <Style Selector="Button.DangerButton /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#C0392B" />
+      <Setter Property="Foreground" Value="White" />
+    </Style>
+    <Style Selector="Button.DangerButton:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#D44637" />
+      <Setter Property="Foreground" Value="White" />
+    </Style>
+
     <!-- 圆形播放控制按钮（播放页）：透明底，悬停浅色圆 -->
     <Style Selector="Button.CircleButton">
       <Setter Property="Background" Value="Transparent" />

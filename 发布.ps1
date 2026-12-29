@@ -468,12 +468,12 @@ if ($Compress) {
 
     # 2) 镜像转移到目标目录（仅当打包源是桌面目录时；源已是套装目录则只出 7z，不再镜像）。
     #    /MIR 会删除目标上源目录不存在的文件，因此除 settings.json 外，所有用户持久化状态
-    #    （队列/进度、扫描目录、歌单、下载记录、视频库、搜索历史、日志）与可再生的在线/图片
+    #    （队列/进度、扫描目录、歌单、下载记录、视频库、搜索历史、失败置灰记录、日志）与可再生的在线/图片
     #    缓存都必须加入排除清单，否则每次发布会把用户已保存的清单与缓存一并清空。
     if ($srcDir -ne $TargetDir) {
         $stateFiles = @(
             'settings.json', 'playback-state.json', 'local-dirs.json', 'downloads.json',
-            'videos.json', 'playlists.json', 'search-history.json', 'player.log'
+            'videos.json', 'playlists.json', 'search-history.json', 'failed-tracks.json', 'player.log'
         )
         $targetCache = Join-Path $TargetDir 'config\cache'
         $backupDir = Join-Path $TargetDir 'backup'

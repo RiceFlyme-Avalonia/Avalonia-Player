@@ -101,20 +101,29 @@ public static class NetEaseClient
         catch { /* 详情补全失败不影响搜索结果 */ }
     }
 
-    /// <summary>
-    /// 解析可播放全曲直链：并行采集 GDStudio / 官方外链 / 酷我跨源 / Meting 多实例 / oiapi 全部候选，
-    /// 跟随 302 探测体积与格式后，按 flac &gt; aac(m4a) &gt; mp3、同格式体积大者优先择优返回。
-    /// 失败返回 null。
-    /// </summary>
+    /// <summary>解析可播放全曲直链（最优候选）；全部候选与内容校验细节见
+    /// <see cref="ResolveCandidatesAsync"/>。失败返回 null。</summary>
     public static async Task<string?> ResolvePlayUrlAsync(SongTrack track, string? quality = null)
+        => (await ResolveCandidatesAsync(track, quality).ConfigureAwait(false)).FirstOrDefault()?.Url;
+
+    /// <summary>
+    /// 并行采集 GDStudio / 官方外链 / 酷我跨源 / Meting 多实例 / oiapi 全部候选，
+    /// 每个候选做内容级探测（文件头魔数 + Content-Type + 大小），剔除 HTML/JSON 错误页、
+    /// 试听片段与无法识别的非音频；按 flac &gt; aac(m4a) &gt; mp3、同格式体积大者优先排序返回。
+    /// 播放时首个候选解码失败可轮换下一个，避免单一失效链接导致整曲置灰。
+    /// </summary>
+    public static async Task<List<ResolvedSource>> ResolveCandidatesAsync(SongTrack track, string? quality = null)
     {
-        if (string.IsNullOrEmpty(track.NetEaseId)) return null;
+        var result = new List<ResolvedSource>();
+        if (string.IsNullOrEmpty(track.NetEaseId)) return result;
+
         string id = track.NetEaseId;
         string q = AudioQuality.Normalize(quality);
         bool wantLossless = q == AudioQuality.Lossless;
 
-        var tasks = new List<Task<UrlCandidate?>>
+        var tasks = new List<Task<ResolvedSource?>>
         {
+            ProbeJfjtAsync(id),
             ProbeGdStudioAsync(id, wantLossless),
             ProbeKuwoCrossAsync(id, quality),
             ProbeOiapiAsync(id),
@@ -129,43 +138,50 @@ public static class NetEaseClient
             tasks.Add(ProbeCandidateAsync(metingBase + id));
 
         var probed = await Task.WhenAll(tasks).ConfigureAwait(false);
-        var all = probed.Where(c => c != null).Cast<UrlCandidate>().ToList();
-        if (all.Count == 0) return await Http.GetFinalUriAsync(outer).ConfigureAwait(false);
+        var all = probed.Where(c => c != null).Cast<ResolvedSource>().ToList();
 
-        // 档位过滤：无损档优先只取 flac；无 flac 再放开其余格式，避免播不出
-        List<UrlCandidate> filtered = all;
-        if (wantLossless)
+        // 全部聚合源失败时，outer 也做内容探测（不再无条件跟随 302 把错误页当音频）
+        if (all.Count == 0)
         {
-            var flac = all.Where(c => c.Format == "flac").ToList();
-            filtered = flac.Count > 0 ? flac : all;
+            var outerProbe = await ProbeCandidateAsync(outer).ConfigureAwait(false);
+            if (outerProbe is not null) all.Add(outerProbe);
         }
 
-        var best = filtered
-            .OrderByDescending(c => FormatRank(c.Format))
-            .ThenByDescending(c => c.SizeBytes)
-            .FirstOrDefault();
-        return best?.Url;
+        // 无损档 flac 候选排序在前（仍保留其他格式作为解码失败时的回退，排序已保证 flac 优先）
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in all)
+            if (seen.Add(c.Url)) result.Add(c);
+
+        result.Sort((a, b) =>
+        {
+            int rank = MusicResolver.FormatRank(b.Format).CompareTo(MusicResolver.FormatRank(a.Format));
+            if (rank != 0) return rank;
+            return (b.SizeBytes ?? 0).CompareTo(a.SizeBytes ?? 0);
+        });
+        return result;
     }
 
-    /// <summary>候选直链记录：最终落地地址、识别格式、探测体积（字节）。</summary>
-    private sealed record UrlCandidate(string Url, string Format, long SizeBytes);
-
-    /// <summary>跟随 302 解析最终直链并探测体积；试听/失效/体积不足丢弃。</summary>
-    private static async Task<UrlCandidate?> ProbeCandidateAsync(string rawUrl)
+    /// <summary>
+    /// 内容级探测候选：Range 取前 4KB 魔数 + Content-Type 识别真实音频，跟随 302 取最终地址；
+    /// 声明总大小且 ≤1MB 视为 30 秒试听片段丢弃；大小未知（chunked/不支持 Range）但内容确为
+    /// 音频时保留，避免误杀大体积流式响应。
+    /// </summary>
+    private static async Task<ResolvedSource?> ProbeCandidateAsync(string rawUrl)
     {
         if (string.IsNullOrWhiteSpace(rawUrl)) return null;
         try
         {
-            string final = await Http.GetFinalUriAsync(rawUrl).ConfigureAwait(false);
-            long? size = await Http.GetContentLengthAsync(final).ConfigureAwait(false);
-            if (size is null or <= TrialThreshold) return null;
-            return new UrlCandidate(final, FormatOf(final), size.Value);
+            var p = await AudioSniffer.ProbeAsync(rawUrl).ConfigureAwait(false);
+            if (!p.IsAudio || string.IsNullOrEmpty(p.FinalUri)) return null;
+            if (p.TotalBytes is long size && size > 0 && size <= TrialThreshold) return null;
+            string format = string.IsNullOrWhiteSpace(p.Format) ? FormatOf(p.FinalUri) : p.Format;
+            return new ResolvedSource(p.FinalUri, format, p.TotalBytes);
         }
         catch { return null; }
     }
 
     /// <summary>GDStudio 聚合候选：无损档允许 flac，其余跳过 flac。</summary>
-    private static async Task<UrlCandidate?> ProbeGdStudioAsync(string id, bool wantLossless)
+    private static async Task<ResolvedSource?> ProbeGdStudioAsync(string id, bool wantLossless)
     {
         string gd = await Http.GetStringAsync(
             $"https://music-api.gdstudio.xyz/api.php?types=url&source=netease&id={id}").ConfigureAwait(false);
@@ -182,8 +198,36 @@ public static class NetEaseClient
         catch { return null; }
     }
 
+    /// <summary>
+    /// jfjt 聚合解析（2026-12 实测免登录、免密钥，返回真 FLAC/MP3 直链，响应自带歌词/封面/时长）。
+    /// POST 表单 url=网易id&amp;level=jymaster&amp;type=json，必须带同源 Referer，否则 401。
+    /// level=jymaster 会自动降到该曲最高可用档（常见 jyeffect 真 FLAC，部分为 exhigh MP3）。
+    /// 经典版权曲（如原版周杰伦）可能返回空 url，交由酷我跨源等其他候选兜底。
+    /// </summary>
+    private static async Task<ResolvedSource?> ProbeJfjtAsync(string id)
+    {
+        string body = await Http.PostFormStringAsync(
+            "https://dm.jfjt.cc/Song_V1",
+            $"url={Uri.EscapeDataString(id)}&level=jymaster&type=json",
+            "https://dm.jfjt.cc/").ConfigureAwait(false);
+        if (string.IsNullOrEmpty(body)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("status", out var st) || st.ValueKind != JsonValueKind.Number
+                || st.GetInt32() != 200) return null;
+            if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object) return null;
+
+            string u = GetString(data, "url");
+            if (!u.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return null;
+            return await ProbeCandidateAsync(u).ConfigureAwait(false);
+        }
+        catch { return null; }
+    }
+
     /// <summary>酷我跨源候选：网易云 VIP 歌 → 酷我同名全曲。</summary>
-    private static async Task<UrlCandidate?> ProbeKuwoCrossAsync(string id, string? quality)
+    private static async Task<ResolvedSource?> ProbeKuwoCrossAsync(string id, string? quality)
     {
         string? conv = await ResolveViaKuwoAsync(id, quality).ConfigureAwait(false);
         if (string.IsNullOrEmpty(conv)) return null;
@@ -191,7 +235,7 @@ public static class NetEaseClient
     }
 
     /// <summary>oiapi 网易解析兜底候选：JSON 取 items[0].url。</summary>
-    private static async Task<UrlCandidate?> ProbeOiapiAsync(string id)
+    private static async Task<ResolvedSource?> ProbeOiapiAsync(string id)
     {
         string body = await Http.GetStringAsync(
             $"https://oiapi.net/api/Music_163?id={id}&type=json").ConfigureAwait(false);
@@ -230,16 +274,6 @@ public static class NetEaseClient
         }
         catch { return "mp3"; }
     }
-
-    /// <summary>格式择优优先级：flac &gt; aac &gt; mp3/ogg，数值越大越优。</summary>
-    private static int FormatRank(string format) => format switch
-    {
-        "flac" => 3,
-        "aac" => 2,
-        "mp3" => 1,
-        "ogg" => 1,
-        _ => 1,
-    };
 
     /// <summary>Meting 公共聚合实例列表（server=netease&amp;type=url&amp;id=）；顺序轮询，返回首个有效直链。</summary>
     private static readonly string[] MetingBases =
@@ -501,14 +535,10 @@ public static class NetEaseClient
                             || songArtist.Contains(a2, StringComparison.OrdinalIgnoreCase);
             if (!artistOk) continue;
 
-            // 酷我转直链：按音质档位优先尝试更高格式，被拒/未找到再回退下一候选
-            foreach (string format in AudioQuality.KuwoFormats(quality))
-            {
-                string conv = await Http.GetStringAsync(
-                    $"https://antiserver.kuwo.cn/anti.s?type=convert_url&format={format}&rid={rid}").ConfigureAwait(false);
-                conv = conv.Trim();
-                if (conv.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return conv;
-            }
+            // 酷我转直链：统一走 KuwoClient（convert_url_with_sign 多通道 + 内容校验；
+            // 旧 antiserver 对 VIP 曲只回 6 秒试听提示音），内部已按音质档位与 source 轮换。
+            string? conv = await KuwoClient.ResolvePlayUrlAsync(rid, quality).ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(conv)) return conv;
         }
         return null;
     }

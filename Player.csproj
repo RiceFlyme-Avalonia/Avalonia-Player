@@ -9,7 +9,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>Player</RootNamespace>
     <AssemblyName>Player</AssemblyName>
-    <Version>1.0.6</Version>
+    <Version>1.0.14</Version>
     <Product>媒体播放器</Product>
     <Description>Avalonia + FFmpeg 媒体播放器：在线搜索 / 本地歌曲 / 播放页三模式，支持 ape/flac/mp3 等常见格式。</Description>
     <!-- 应用清单：声明 supportedOS 等兼容设置 -->
@@ -97,7 +97,7 @@
     只保留解码/重采样/缩放必需的 5 个库；avdevice/avfilter/postproc 本播放器用不到，不打包。
   -->
   <ItemGroup>
-    <Content Include="native\ffmpeg\*.dll" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('native\ffmpeg\avcodec-63.dll')">
+    <Content Include="native\ffmpeg\*.dll" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true">
       <Link>%(Filename)%(Extension)</Link>
     </Content>
   </ItemGroup>

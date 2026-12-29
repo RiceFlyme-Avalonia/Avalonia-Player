@@ -48,6 +48,23 @@ public static class Http
         catch { return ""; }
     }
 
+    /// <summary>POST 表单（application/x-www-form-urlencoded）读取文本；任何失败返回空字符串，不抛异常。</summary>
+    public static async Task<string> PostFormStringAsync(string url, string formBody, string? referer = null)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, url);
+            if (!string.IsNullOrEmpty(referer))
+                req.Headers.Referrer = new Uri(referer);
+            req.Content = new StringContent(
+                formBody, System.Text.Encoding.UTF8, "application/x-www-form-urlencoded");
+            using var resp = await _client.SendAsync(req).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return "";
+            return await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+        }
+        catch { return ""; }
+    }
+
     /// <summary>GET 字节流（图片/音频探测）；任何失败返回空数组，不抛异常。</summary>
     public static async Task<byte[]> GetBytesAsync(string url)
     {

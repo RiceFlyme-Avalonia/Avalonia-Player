@@ -80,6 +80,30 @@ public sealed class PlayerSettings
     /// <summary>是否显示系统原生标题栏（含标题文字与右上最小化/最大化/关闭）：是 / 否（默认是）。隐藏时保留应用内品牌 logo。</summary>
     public string 原生标题栏 { get; set; } = "是";
 
+    /// <summary>是否在资源管理器音频文件右键菜单注册“媒体播放器”级联菜单（播放/加本地/加歌单）：是 / 否（出厂默认否，由用户在设置页手动开启）。</summary>
+    public string 资源管理器菜单 { get; set; } = "否";
+
+    /// <summary>资源管理器级联菜单顶层显示名称（默认“媒体播放器”）。</summary>
+    public string 右键菜单名称 { get; set; } = "媒体播放器";
+
+    /// <summary>右键菜单是否显示“播放”固定项：是 / 否（默认是）。</summary>
+    public string 右键显示播放 { get; set; } = "是";
+
+    /// <summary>右键菜单是否显示“添加到本地歌曲”固定项：是 / 否（默认是）。</summary>
+    public string 右键显示本地 { get; set; } = "是";
+
+    /// <summary>右键菜单是否显示“新建歌单…”固定项：是 / 否（默认是）。</summary>
+    public string 右键显示新建歌单 { get; set; } = "是";
+
+    /// <summary>右键菜单是否显示“歌单”子菜单：是 / 否（默认是）。</summary>
+    public string 右键显示歌单 { get; set; } = "是";
+
+    /// <summary>右键菜单中被隐藏的歌单 Id，多个用 | 分隔。</summary>
+    public string 右键隐藏歌单 { get; set; } = "";
+
+    /// <summary>右键菜单歌单顺序（歌单 Id 用 | 分隔；未列出的新歌单按创建时间追加到末尾）。</summary>
+    public string 右键歌单顺序 { get; set; } = "";
+
     // ---------- 桌面歌词 ----------
 
     /// <summary>是否显示桌面歌词悬浮窗：是 / 否（默认否）。</summary>
@@ -324,6 +348,14 @@ public sealed class PlayerSettings
         问候音 = d.问候音;
         自动播放歌曲 = d.自动播放歌曲;
         原生标题栏 = d.原生标题栏;
+        资源管理器菜单 = d.资源管理器菜单;
+        右键菜单名称 = d.右键菜单名称;
+        右键显示播放 = d.右键显示播放;
+        右键显示本地 = d.右键显示本地;
+        右键显示新建歌单 = d.右键显示新建歌单;
+        右键显示歌单 = d.右键显示歌单;
+        右键隐藏歌单 = d.右键隐藏歌单;
+        右键歌单顺序 = d.右键歌单顺序;
         歌词显示 = d.歌词显示;
         歌词字体 = d.歌词字体;
         歌词字号 = d.歌词字号;
@@ -414,6 +446,14 @@ public static class SettingsStore
                         case "问候音": s.问候音 = v; break;
                         case "自动播放歌曲": s.自动播放歌曲 = v; break;
                         case "原生标题栏": s.原生标题栏 = v; break;
+                        case "资源管理器菜单": s.资源管理器菜单 = v; break;
+                        case "右键菜单名称": s.右键菜单名称 = string.IsNullOrWhiteSpace(v) ? "媒体播放器" : v; break;
+                        case "右键显示播放": s.右键显示播放 = v; break;
+                        case "右键显示本地": s.右键显示本地 = v; break;
+                        case "右键显示新建歌单": s.右键显示新建歌单 = v; break;
+                        case "右键显示歌单": s.右键显示歌单 = v; break;
+                        case "右键隐藏歌单": s.右键隐藏歌单 = v; break;
+                        case "右键歌单顺序": s.右键歌单顺序 = v; break;
                         case "歌词显示": s.歌词显示 = v; break;
                         case "歌词字体": s.歌词字体 = v; break;
                         case "歌词字号": s.歌词字号 = v; break;
@@ -513,6 +553,14 @@ public static class SettingsStore
                 w.WriteString("问候音", s.问候音);
                 w.WriteString("自动播放歌曲", s.自动播放歌曲);
                 w.WriteString("原生标题栏", s.原生标题栏);
+                w.WriteString("资源管理器菜单", s.资源管理器菜单);
+                w.WriteString("右键菜单名称", s.右键菜单名称);
+                w.WriteString("右键显示播放", s.右键显示播放);
+                w.WriteString("右键显示本地", s.右键显示本地);
+                w.WriteString("右键显示新建歌单", s.右键显示新建歌单);
+                w.WriteString("右键显示歌单", s.右键显示歌单);
+                w.WriteString("右键隐藏歌单", s.右键隐藏歌单);
+                w.WriteString("右键歌单顺序", s.右键歌单顺序);
                 w.WriteString("歌词显示", s.歌词显示);
                 w.WriteString("歌词字体", s.歌词字体);
                 w.WriteString("歌词字号", s.歌词字号);

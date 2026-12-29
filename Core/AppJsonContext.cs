@@ -19,6 +19,7 @@ namespace Player.Core;
 [JsonSerializable(typeof(List<DownloadHistory.RecordDto>))]  // 下载历史：downloads.json
 [JsonSerializable(typeof(PlaybackStateStore.StateDto))]      // 播放状态：playback-state.json
 [JsonSerializable(typeof(List<PlaylistManager.PlaylistDto>))]  // 我的歌单：playlists.json
+[JsonSerializable(typeof(FailedTrackFile))]                    // 失败曲目指纹：failed-tracks.json
 internal partial class AppJsonContext : JsonSerializerContext
 {
     /// <summary>缩进、非 ASCII（中文等）直接输出不转义的选项；不设置 TypeInfoResolver（上下文自身即 resolver）。</summary>

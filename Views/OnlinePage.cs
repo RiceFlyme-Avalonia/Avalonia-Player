@@ -104,6 +104,8 @@ public class OnlinePage : UserControl
         Content = root;
 
         _list.ItemActivated += OnActivated;
+        // 在线搜索结果：确认无音源的置灰行不弹右键菜单
+        _list.BlockMenuForFailed = true;
         _list.AttachContextMenu(SongMenus.BuildOnline(
             () => _list.SelectedItem,
             OnActivated,

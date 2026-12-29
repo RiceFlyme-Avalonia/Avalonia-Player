@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Threading;
@@ -12,6 +13,8 @@ using Player.Core.Download;
 using Player.Core.Models;
 using Player.Core.NetEase;
 using Player.Core.Player;
+using Player.Core.Playlist;
+using Player.Core.Shell;
 using Player.Core.Skin;
 using Player.Core.Win32;
 
@@ -108,6 +111,25 @@ public sealed partial class MainWindow : Window
         SetupTray();
         InstanceManager.ActivationRequested += () => Dispatcher.UIThread.Post(ShowMain);
 
+        // 资源管理器右键菜单：第二实例经命名管道转发的命令 → 切 UI 线程执行并唤起窗口
+        InstanceManager.CommandReceived += args => Dispatcher.UIThread.Post(() =>
+        {
+            ShowMain();
+            DispatchExternalCommand(args);
+        });
+        // 窗口订阅前（欢迎窗/启动早期）已到达的命令，订阅后补发一次
+        var pendingCommand = InstanceManager.TakePendingCommand();
+        if (pendingCommand is { Length: > 0 })
+            Dispatcher.UIThread.Post(() => { ShowMain(); DispatchExternalCommand(pendingCommand); });
+
+        // 按设置同步资源管理器右键菜单：开启则注册/幂等刷新，关闭则彻底注销，
+        // 避免“开关显示关、旧菜单仍残留”；歌单增删改后同样幂等同步（Sync 内部按总开关决定注册或清理）。
+        ShellContextMenu.SetEnabled(_settings.资源管理器菜单 == "是", _settings);
+        PlaylistManager.Changed += () => ShellContextMenu.Sync();
+
+        // 程序未运行时由右键菜单首次启动：主窗打开后处理一次自身命令行参数
+        Opened += OnFirstOpenedHandleArgs;
+
         // 主窗空白处右键：唤出与托盘单击一致的控制弹窗（命中列表项/按钮/输入框时不拦截，保留其自身右键菜单）
         AddHandler(InputElement.PointerReleasedEvent, OnWindowRightClick, RoutingStrategies.Bubble, true);
 
@@ -180,6 +202,51 @@ public sealed partial class MainWindow : Window
         });
         player.QueueChanged += () => Dispatcher.UIThread.Post(UpdateCount);
         player.PlayModeChanged += mode => Dispatcher.UIThread.Post(() => ModeLabel.Text = mode);
+
+        // ---------- 无有效音源：主窗口中心浅灰提示浮层 ----------
+        // 每次确认失败即显示并重新计时，4 秒后无论是否全部失败都自动收起；
+        // 失败曲目在列表/队列中的置灰状态由 FailedTrackStore 持久化，不受浮层消失影响。
+        // 一旦真正起播立即隐藏。浮层 IsHitTestVisible=False，不拦截任何操作。
+        bool noSourceArmed = false;
+        DispatcherTimer? noSourceTimer = null;
+
+        void HideNoSourceHint() => NoSourceHint.IsVisible = false;
+
+        void RefreshNoSourceHint()
+        {
+            if (player.IsPlaying) { noSourceArmed = false; HideNoSourceHint(); return; }
+            // 到期收起后（armed=false），队列/当前曲事件不再把浮层重新拉起；
+            // 只有再次收到 ErrorOccurred 才会重新武装显示。
+            if (!noSourceArmed) { HideNoSourceHint(); return; }
+            NoSourceHint.IsVisible = true;
+        }
+
+        void ArmNoSourceHint()
+        {
+            noSourceArmed = true;
+            NoSourceHint.IsVisible = true;
+            noSourceTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+            noSourceTimer.Stop();
+            noSourceTimer.Tick -= OnNoSourceTimerTick;
+            noSourceTimer.Tick += OnNoSourceTimerTick;
+            noSourceTimer.Start();
+        }
+
+        void OnNoSourceTimerTick(object? sender, EventArgs e)
+        {
+            noSourceTimer?.Stop();
+            noSourceArmed = false;
+            HideNoSourceHint();
+        }
+
+        player.ErrorOccurred += _ => Dispatcher.UIThread.Post(ArmNoSourceHint);
+        player.PlayingStateChanged += playing => Dispatcher.UIThread.Post(() =>
+        {
+            if (playing) { noSourceArmed = false; HideNoSourceHint(); }
+            else RefreshNoSourceHint();
+        });
+        player.QueueChanged += () => Dispatcher.UIThread.Post(RefreshNoSourceHint);
+        player.CurrentChanged += _ => Dispatcher.UIThread.Post(RefreshNoSourceHint);
 
         // 状态栏播放模式以引擎当前模式为准（引擎启动已从设置加载），后续由事件实时联动
         ModeLabel.Text = player.PlayMode;
@@ -556,6 +623,90 @@ public sealed partial class MainWindow : Window
         Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
+    }
+
+    private bool _startupArgsHandled;
+
+    /// <summary>程序未运行时由资源管理器右键首次启动：主窗打开后处理一次自身命令行参数。</summary>
+    private void OnFirstOpenedHandleArgs(object? sender, EventArgs e)
+    {
+        if (_startupArgsHandled) return;
+        _startupArgsHandled = true;
+
+        var args = Environment.GetCommandLineArgs().Skip(1).ToArray();
+        if (args.Length == 0) return;
+        DispatchExternalCommand(args);
+    }
+
+    /// <summary>执行一条外部命令（资源管理器右键 / 命令行参数），统一回调页面切换与轻提示。</summary>
+    private void DispatchExternalCommand(string[] args) =>
+        _ = ExternalCommands.HandleAsync(
+            args, this,
+            notify: ShowExternalMessage,
+            showPlayPage: () => SwitchMode("playing"),
+            showLocalPage: () => SwitchMode("local"),
+            showPlaylistPage: () => SwitchMode("playlist"),
+            addLocalAsync: files => _localPage.AddExternalFilesAsync(files));
+
+    private Window? _externalToast;
+    private CancellationTokenSource? _externalToastCts;
+
+    /// <summary>右键菜单等外部操作的居中轻提示（自动消失、不抢焦点、不拦截鼠标）。</summary>
+    private void ShowExternalMessage(string message)
+    {
+        Dispatcher.UIThread.Post(async () =>
+        {
+            _externalToastCts?.Cancel();
+            if (_externalToast is not null)
+            {
+                _externalToast.Close();
+                _externalToast = null;
+            }
+
+            var text = new TextBlock
+            {
+                Text = message,
+                Foreground = Brushes.White,
+                FontSize = 13,
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 440,
+                TextAlignment = TextAlignment.Center,
+            };
+
+            // 独立无边框小窗：相对主窗居中、不抢焦点、不进任务栏，避免受主窗 Grid 行列布局限制
+            var toast = new Window
+            {
+                Content = text,
+                Width = 470,
+                SizeToContent = SizeToContent.Height,
+                CanResize = false,
+                WindowDecorations = Avalonia.Controls.WindowDecorations.None,
+                Background = new SolidColorBrush(Color.FromArgb(235, 38, 38, 38)),
+                Padding = new Thickness(18, 12, 18, 12),
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            };
+            toast.Show(this);
+            _externalToast = toast;
+
+            var cts = new CancellationTokenSource();
+            _externalToastCts = cts;
+            try
+            {
+                await Task.Delay(2600, cts.Token);
+            }
+            catch (TaskCanceledException)
+            {
+                return;
+            }
+
+            if (_externalToast == toast)
+            {
+                toast.Close();
+                _externalToast = null;
+            }
+        });
     }
 
     /// <summary>托盘「设置」：先唤回主窗，再切换到设置页（与顶部齿轮同一逻辑）。</summary>

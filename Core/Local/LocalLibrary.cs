@@ -1,5 +1,6 @@
 using System.Text;
 using Player.Core.Models;
+using Player.Core.Player;
 using TagLib;
 
 namespace Player.Core.Local;
@@ -67,7 +68,15 @@ public static class LocalLibrary
 
     /// <summary>扫描多个目录（| 分隔或列表），按规则过滤，返回本地歌曲模型列表。</summary>
     public static List<SongTrack> Scan(IEnumerable<string> directories, ScanFilter? filter = null)
+        => Scan(directories, filter, out _);
+
+    /// <summary>
+    /// 扫描多个目录（| 分隔或列表），按规则过滤，返回本地歌曲模型列表。
+    /// encryptedSkipped 为被跳过的加密缓存文件数（.kgm/.kgg/.kgma/.vpr 及 .kgm.flac 等双扩展名）。
+    /// </summary>
+    public static List<SongTrack> Scan(IEnumerable<string> directories, ScanFilter? filter, out int encryptedSkipped)
     {
+        encryptedSkipped = 0;
         var result = new List<SongTrack>();
         var validDirs = directories
             .Where(d => !string.IsNullOrWhiteSpace(d) && Directory.Exists(d))
@@ -88,6 +97,13 @@ public static class LocalLibrary
 
         foreach (var path in files.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
         {
+            // 加密格式（如 xxx.kgm.flac，扩展名是 .flac，必须按文件名分段识别）无法解码，扫描阶段直接过滤
+            if (VlcPlayer.IsEncryptedFile(path))
+            {
+                encryptedSkipped++;
+                continue;
+            }
+
             var track = ReadOne(path);
             // 时长过滤：标签读取失败（时长为 0）且设置了最小秒数时会被排除
             if (filter is not null && !filter.DurationAllowed(track.Duration)) continue;
@@ -102,7 +118,14 @@ public static class LocalLibrary
     /// 不做时长过滤（用户明确选择的文件一律保留）。
     /// </summary>
     public static List<SongTrack> ReadFiles(IEnumerable<string> paths)
+        => ReadFiles(paths, out _);
+
+    /// <summary>
+    /// 读取用户手动添加的文件；encryptedSkipped 为被跳过的加密缓存文件数。
+    /// </summary>
+    public static List<SongTrack> ReadFiles(IEnumerable<string> paths, out int encryptedSkipped)
     {
+        encryptedSkipped = 0;
         var result = new List<SongTrack>();
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var raw in paths)
@@ -116,7 +139,14 @@ public static class LocalLibrary
         }
 
         foreach (var path in files.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+        {
+            if (VlcPlayer.IsEncryptedFile(path))
+            {
+                encryptedSkipped++;
+                continue;
+            }
             result.Add(ReadOne(path));
+        }
         return result;
     }
 

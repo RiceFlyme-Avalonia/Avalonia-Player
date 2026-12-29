@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using NAudio.Wave;
 using Player.Core;
+using Player.Core.Download;
 using Player.Core.Models;
 using Player.Core.NetEase;
 
@@ -177,6 +178,8 @@ public sealed class VlcPlayer
         }
         _pendingResumeMs = 0;
         Queue.Clear();
+        // 恢复历史失败置灰，使“播放全部”时失败曲在队列中可见且被自动跳过
+        FailedTrackStore.ApplyAll(tracks);
         foreach (var t in tracks) Queue.Add(t);
         CurrentIndex = Math.Clamp(startIndex, 0, Math.Max(0, Queue.Count - 1));
         QueueChanged?.Invoke();
@@ -209,9 +212,17 @@ public sealed class VlcPlayer
         int idx = FindInQueue(track);
         if (idx < 0)
         {
+            // 用户主动双击：若该曲有历史失败记录，先清除置灰再尝试播放
+            if (track.IsFailed) { FailedTrackStore.Clear(track); track.IsFailed = false; }
             Queue.Add(track);
             idx = Queue.Count - 1;
             QueueChanged?.Invoke();
+        }
+        else if (Queue[idx].IsFailed)
+        {
+            // 已在队列中的失败曲被手动双击：清除其失败标记后重试
+            FailedTrackStore.Clear(Queue[idx]);
+            Queue[idx].IsFailed = false;
         }
         CurrentIndex = idx;
         _pendingResumeMs = 0;
@@ -244,6 +255,7 @@ public sealed class VlcPlayer
     /// <summary>追加歌曲到队列。</summary>
     public void Enqueue(SongTrack track)
     {
+        FailedTrackStore.Apply(track);
         Queue.Add(track);
         QueueChanged?.Invoke();
     }
@@ -317,6 +329,8 @@ public sealed class VlcPlayer
             if (!t.IsLocal) t.PlayUrl = null;
             Queue.Add(t);
         }
+        // 恢复历史失败置灰（仅显示；自动播放当前项时会给一次重试机会）
+        FailedTrackStore.ApplyAll(Queue);
 
         CurrentIndex = Math.Clamp(savedIndex, 0, Queue.Count - 1);
         // 保留退出时的播放位置：媒体下次进入播放后一次性 seek 到该断点
@@ -330,6 +344,8 @@ public sealed class VlcPlayer
     public void PlayRestored()
     {
         if (Current is null) return;
+        // 启动自动播放给当前项一次重试机会：清除历史失败置灰，音源可能已恢复
+        if (Current.IsFailed) { FailedTrackStore.Clear(Current); Current.IsFailed = false; }
         _loading = false;
         _ = PlayCurrentAsync();
     }
@@ -370,11 +386,26 @@ public sealed class VlcPlayer
         QueueChanged?.Invoke();
     }
 
-    /// <summary>直接播放队列中指定索引；目标为失败曲则顺延到下一个有效曲目。</summary>
-    public void PlayAt(int index)
+    /// <summary>
+    /// 直接播放队列中指定索引。自动跳歌（userInitiated=false）遇到失败曲顺延到下一有效曲目；
+    /// 用户主动双击/右键播放（userInitiated=true）时先清除该曲失败标记再重试。
+    /// </summary>
+    public void PlayAt(int index, bool userInitiated = false)
     {
         if (index < 0 || index >= Queue.Count) return;
-        if (Queue[index].IsFailed) { AdvanceToNextValid(index); return; }
+        if (Queue[index].IsFailed)
+        {
+            if (userInitiated)
+            {
+                FailedTrackStore.Clear(Queue[index]);
+                Queue[index].IsFailed = false;
+            }
+            else
+            {
+                AdvanceToNextValid(index);
+                return;
+            }
+        }
         // 双击/重复触发当前正在播放项时不再 Stop/重载同一媒体，避免原生解码器重复初始化卡死
         if (index == CurrentIndex && IsPlaying) return;
         // 主动切曲：作废旧失败曲的延迟跳曲调度，避免 3 秒后打断新曲
@@ -410,6 +441,8 @@ public sealed class VlcPlayer
     private async Task InnerPlayCurrent(SongTrack track, int token)
     {
         await _playGate.WaitAsync().ConfigureAwait(false);
+        // 本次播放是否按在线曲处理（本地文件丢失但仍保留在线音源标识时会临时回退为 true）
+        bool online = !track.IsLocal;
         try
         {
             // 加密缓存（kgm/kgg/kgma/vpr）：无法正常解码，前置拦截，避免送进引擎卡死
@@ -423,51 +456,122 @@ public sealed class VlcPlayer
             // 点击新歌立即打断旧曲，不必等新曲加载完才切换（避免右键播放拖十几秒才切）
             StopEngine();
 
-            // 本地曲直接取文件路径；在线曲先解析直链，再由 .NET 下载到本地缓存，
-            // 交引擎播本地文件（绕开在线流链路不稳定的问题）。
-            string? source;
+            // 本地曲直接取文件路径；在线曲优先用已下载完成的本地文件，否则解析多候选直链，
+            // 逐个做内容校验、缓存复用/下载与解码器预检，首个可用者播放，失败自动轮换下一音源。
+            // 本地文件被删/移动时：仍保留在线音源标识则回退在线重新缓存，否则明确提示并跳过，
+            // 不把不存在的路径喂给解码器（避免播放异常/卡死）。
+            string? source = null;
             if (track.IsLocal)
             {
-                source = track.FilePath;
-            }
-            else
-            {
-                string? url = track.PlayUrl;
-                if (string.IsNullOrEmpty(url))
+                if (!string.IsNullOrEmpty(track.FilePath) && File.Exists(track.FilePath))
                 {
-                    string playQuality = SettingsStore.Load().播放音质;
-                    url = await MusicResolver.ResolveAsync(track, playQuality).ConfigureAwait(false);
-                    track.PlayUrl = url;
+                    source = track.FilePath;
                 }
-                if (string.IsNullOrEmpty(url))
+                else if (HasOnlineIdentity(track))
                 {
-                    HandleFailure(track, "无法获取播放地址");
+                    online = true; // 下载转本地后源文件丢失：按在线曲重新解析/缓存
+                    source = null;
+                    AppLog.Warn("本地文件缺失，回退在线音源：" + track.FilePath);
+                }
+                else
+                {
+                    HandleFailure(track, "本地文件不存在或已被移动、删除：" + track.FilePath);
                     return;
                 }
-
-                string cachePath = BuildOnlineCachePath(track, url);
-                var cached = new FileInfo(cachePath);
-                // 历史失效缓存可能是反爬 HTML 页面或明显残缺/试听片段：命中即删除重下，避免误当音频播放
-                if (cached.Exists && (Http.IsHtmlErrorPage(null, cachePath) || IsSuspiciouslySmall(track, cached.Length)))
+            }
+            if (online)
+            {
+                // 1) 用户已下载完成的同名同歌手文件优先，绕开在线坏链/坏缓存
+                source = FindCompletedDownload(track);
+                if (!string.IsNullOrEmpty(source) && !TryOpenDecoder(source, out string? downloadedError))
                 {
-                    try { File.Delete(cachePath); } catch { }
-                    cached = new FileInfo(cachePath);
+                    // 已下载文件损坏/为加密格式：不删除用户文件，弃用后继续走在线候选重新获取
+                    AppLog.Warn("已下载文件无法解码，改用在线音源：" + source + " | " + downloadedError);
+                    source = null;
                 }
-                if (!(cached.Exists && cached.Length > 0))
+
+                if (string.IsNullOrEmpty(source))
                 {
-                    bool ok = await Http.DownloadToFileAsync(url, cachePath).ConfigureAwait(false);
-                    if (token != _playToken) return;   // 下载期间已切歌，丢弃
-                    if (!ok)
+                    string playQuality = SettingsStore.Load().播放音质;
+                    var candidates = await MusicResolver
+                        .ResolveCandidatesAsync(track, playQuality).ConfigureAwait(false);
+
+                    // 兼容已回填的直链（如下载管理器/上次解析）：作为额外候选先做内容探测
+                    if (candidates.Count == 0 && !string.IsNullOrWhiteSpace(track.PlayUrl))
                     {
-                        HandleFailure(track, "在线曲目下载失败（音源可能失效）");
+                        var probe = await AudioSniffer.ProbeAsync(track.PlayUrl).ConfigureAwait(false);
+                        if (probe.IsAudio)
+                            candidates.Add(new ResolvedSource(
+                                probe.FinalUri ?? track.PlayUrl,
+                                string.IsNullOrWhiteSpace(probe.Format)
+                                    ? InferOnlineExt(track.PlayUrl) : probe.Format,
+                                probe.TotalBytes));
+                    }
+
+                    if (candidates.Count == 0)
+                    {
+                        HandleFailure(track, "无法获取有效音源（可能无版权或网络受限）");
+                        return;
+                    }
+
+                    string prefix = CacheKeyPrefix(track);
+                    string? lastError = null;
+
+                    foreach (var cand in candidates)
+                    {
+                        if (token != _playToken) return;   // 解析/下载期间已切歌，丢弃
+
+                        // 复用同曲目的已有缓存（任意扩展名）；错误页/残缺缓存会在内部清理
+                        string? cachePath = FindExistingCache(track);
+                        if (string.IsNullOrEmpty(cachePath))
+                        {
+                            string ext = MusicResolver.NormalizeFormat(cand.Format);
+                            cachePath = BuildCachePathForKey(prefix, ext);
+
+                            bool ok = await Http.DownloadToFileAsync(cand.Url, cachePath).ConfigureAwait(false);
+                            if (token != _playToken) return;
+                            if (!ok)
+                            {
+                                lastError = "音源下载失败（链接可能已失效）";
+                                TryDeleteFile(cachePath);
+                                continue;
+                            }
+
+                            // 落盘内容校验：网页/JSON/XML 错误体删除并换下一候选
+                            string? kind = AudioSniffer.DetectFile(cachePath);
+                            if (kind == "text")
+                            {
+                                lastError = "音源返回的是网页或错误内容";
+                                TryDeleteFile(cachePath);
+                                continue;
+                            }
+                        }
+
+                        // 解码器预检：损坏/残缺/不支持的编码在此暴露，删除坏缓存并轮换下一候选，
+                        // 避免进入正式播放后才抛异常并被直接置灰
+                        if (TryOpenDecoder(cachePath, out string? openError))
+                        {
+                            source = cachePath;
+                            track.PlayUrl = cand.Url;
+                            break;
+                        }
+
+                        lastError = string.IsNullOrWhiteSpace(openError) ? "解码器打开失败" : openError;
+                        TryDeleteFile(cachePath);
+                    }
+
+                    if (string.IsNullOrEmpty(source))
+                    {
+                        HandleFailure(track, "所有音源均无法播放：" + lastError);
                         return;
                     }
                 }
-                source = cachePath;
             }
-            if (string.IsNullOrEmpty(source))
+            if (string.IsNullOrEmpty(source) || !File.Exists(source))
             {
-                HandleFailure(track, "无法获取播放地址");
+                HandleFailure(track, string.IsNullOrEmpty(source)
+                    ? "无法获取播放地址"
+                    : "缓存文件已被删除，无法播放，请重新获取音源");
                 return;
             }
 
@@ -490,6 +594,9 @@ public sealed class VlcPlayer
             _output.Play();
             _volProvider.BeginFadeIn();
             _incompleteRetry = 0;
+            // 真正起播即清除失败置灰与持久化记录（后续若再中断会重新标记）
+            if (track.IsFailed) track.IsFailed = false;
+            FailedTrackStore.Clear(track);
             PlayingStateChanged?.Invoke(true);
 
             // 等待期间已切到别的曲：丢弃本次结果，不广播、不加载歌词
@@ -498,7 +605,7 @@ public sealed class VlcPlayer
             LyricOffsetSec = LyricOffsetStore.Get(track);
             CurrentChanged?.Invoke(track);
             Lyrics = new List<LyricLine>();
-            if (!track.IsLocal)
+            if (online)
             {
                 if (!string.IsNullOrEmpty(track.NetEaseId))
                 {
@@ -520,6 +627,19 @@ public sealed class VlcPlayer
         }
         catch (Exception ex)
         {
+            // 在线缓存文件在打开/起播阶段被删除或损坏：删缓存并重新解析下载一次，避免直接置灰
+            if (online && _incompleteRetry < 1)
+            {
+                _incompleteRetry++;
+                DeleteAllCacheFor(track);
+                track.PlayUrl = null;
+                AppLog.Warn("播放初始化失败，删除缓存后重试：" + track.Title + " | " + ex.Message);
+                // PlayCurrentAsync 开头有 _loading 守卫，旧调用尚未走到 finally，需先复位；
+                // 新调用会递增 _playToken，旧 finally 因令牌不符不会再把 _loading 置回 false。
+                _loading = false;
+                _ = PlayCurrentAsync();
+                return;
+            }
             HandleFailure(track, "播放失败：" + ex.Message);
         }
         finally
@@ -551,8 +671,9 @@ public sealed class VlcPlayer
             if (cur is not null)
             {
                 AppLog.Error($"播放中断：{cur.Title} | 位置 {CurrentPos:hh\\:mm\\:ss} / {TotalLen:hh\\:mm\\:ss} | 缓存 {CacheSizeText(cur)}", e.Exception);
-                // 在线曲起播早期中断：先删缓存重下一次，不直接置灰；重试耗尽、本地曲或晚期中断再判失败
-                if (!cur.IsLocal && IsLikelyIncomplete() && _incompleteRetry < 1)
+                // 在线曲异常中断（缓存被删/损坏/网络错误）：先删缓存重下一次，不直接置灰；
+                // 重试耗尽或本地曲再判失败。“远未播完”的位置判断仅用于无异常的自然中断分支。
+                if (!cur.IsLocal && _incompleteRetry < 1)
                 {
                     RetryCurrentAfterIncomplete();
                     return;
@@ -613,8 +734,8 @@ public sealed class VlcPlayer
     {
         try
         {
-            string p = BuildOnlineCachePath(track, track.PlayUrl ?? "");
-            return File.Exists(p) ? new FileInfo(p).Length + " B" : "无缓存";
+            string? p = FindExistingCache(track);
+            return p is not null ? new FileInfo(p).Length + " B" : "无缓存";
         }
         catch { return "?"; }
     }
@@ -631,15 +752,24 @@ public sealed class VlcPlayer
         var t = Current;
         if (t is not null && !t.IsLocal)
         {
-            try { File.Delete(BuildOnlineCachePath(t, t.PlayUrl ?? "")); } catch { }
+            // 删除该曲所有扩展名的缓存（可能是错误内容/残缺文件），清空直链强制重新解析并换源
+            DeleteAllCacheFor(t);
             t.PlayUrl = null;
         }
         _loading = false;
         _ = PlayCurrentAsync();
     }
 
-    /// <summary>生成在线曲本地缓存路径（按音源+曲目标识去重复用）。</summary>
-    private static string BuildOnlineCachePath(SongTrack track, string url)    {
+    /// <summary>是否仍保留可用于重新解析的在线音源标识（下载转本地后网易/酷我 id 可能被清空，仅酷狗保留 hash）。</summary>
+    private static bool HasOnlineIdentity(SongTrack t) =>
+        !string.IsNullOrWhiteSpace(t.NetEaseId) ||
+        !string.IsNullOrWhiteSpace(t.KuwoRid) ||
+        !string.IsNullOrWhiteSpace(t.KugouHash) ||
+        !string.IsNullOrWhiteSpace(t.PlayUrl);
+
+    /// <summary>在线曲缓存文件名前缀（音源+id，非法文件名字符替换为下划线），不含扩展名。</summary>
+    private static string CacheKeyPrefix(SongTrack track)
+    {
         string key = track.Source switch
         {
             "酷我" => "kuwo:" + (track.KuwoRid ?? ""),
@@ -647,10 +777,148 @@ public sealed class VlcPlayer
             _ => "ne:" + (track.NetEaseId ?? ""),
         };
         foreach (char c in Path.GetInvalidFileNameChars()) key = key.Replace(c, '_');
-        string ext = InferOnlineExt(url);
+        return key;
+    }
+
+    /// <summary>按前缀与扩展名生成缓存路径（扩展名由真实格式/直链推断）。</summary>
+    private static string BuildCachePathForKey(string prefix, string ext)
+    {
         string dir = SettingsStore.Load().ResolveCacheDir();
         Directory.CreateDirectory(dir);
-        return Path.Combine(dir, key + "." + ext);
+        return Path.Combine(dir, prefix + "." + MusicResolver.NormalizeFormat(ext));
+    }
+
+    /// <summary>生成在线曲本地缓存路径（兼容旧调用，扩展名按 URL 推断）。</summary>
+    private static string BuildOnlineCachePath(SongTrack track, string url)
+        => BuildCachePathForKey(CacheKeyPrefix(track), InferOnlineExt(url));
+
+    /// <summary>删除某在线曲所有扩展名的缓存文件（坏缓存自愈/重试换源）。</summary>
+    private static void DeleteAllCacheFor(SongTrack track)
+    {
+        try
+        {
+            string prefix = CacheKeyPrefix(track);
+            string dir = SettingsStore.Load().ResolveCacheDir();
+            if (!Directory.Exists(dir)) return;
+            foreach (var f in Directory.EnumerateFiles(dir, prefix + ".*"))
+                TryDeleteFile(f);
+        }
+        catch { }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); } catch { }
+    }
+
+    /// <summary>解码器预检：能成功打开（封装/编码有效）返回 true；失败返回 false 与错误信息。</summary>
+    private static bool TryOpenDecoder(string path, out string? error)
+    {
+        try
+        {
+            using var decoder = new FFmpegAudioDecoder(path);
+            error = null;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 查找用户已下载完成且与当前在线曲匹配（歌名+歌手+时长）的本地文件，命中则直接播放，
+    /// 避免重复走在线坏链。下载完成后曲目会被转成本地项并清空 id，因此按标题/歌手/时长匹配。
+    /// </summary>
+    private static string? FindCompletedDownload(SongTrack track)
+    {
+        try
+        {
+            foreach (var item in DownloadManager.Instance.Items)
+            {
+                if (item.Status == DownloadStatus.Completed
+                    && !string.IsNullOrEmpty(item.FilePath)
+                    && File.Exists(item.FilePath)
+                    && SameSong(item.Track, track))
+                    return item.FilePath;
+            }
+
+            foreach (var rec in DownloadHistory.Load())
+            {
+                if (!string.Equals(rec.Status, nameof(DownloadStatus.Completed), StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (string.IsNullOrEmpty(rec.FilePath) || !File.Exists(rec.FilePath) || rec.Track is null)
+                    continue;
+                var saved = DownloadHistory.ToTrack(rec.Track);
+                if (SameSong(saved, track)) return rec.FilePath;
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    /// <summary>判断两首歌是否为同一首：标题归一化相等、歌手互不冲突、时长差不超过 3 秒。</summary>
+    private static bool SameSong(SongTrack a, SongTrack b)
+    {
+        if (a is null || b is null) return false;
+        string ta = NormSongTitle(a.Title);
+        string tb = NormSongTitle(b.Title);
+        if (ta.Length == 0 || !string.Equals(ta, tb, StringComparison.Ordinal)) return false;
+
+        string aa = (a.Artist ?? "").Trim();
+        string ab = (b.Artist ?? "").Trim();
+        if (aa.Length > 0 && ab.Length > 0 &&
+            !aa.Contains(ab, StringComparison.OrdinalIgnoreCase) &&
+            !ab.Contains(aa, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (a.Duration.TotalSeconds > 0 && b.Duration.TotalSeconds > 0 &&
+            Math.Abs(a.Duration.TotalSeconds - b.Duration.TotalSeconds) > 3)
+            return false;
+
+        return true;
+    }
+
+    private static string NormSongTitle(string? title)
+        => new string((title ?? "").Where(c => !char.IsWhiteSpace(c)).ToArray()).ToLowerInvariant();
+
+    /// <summary>
+    /// 查找当前曲目的可复用缓存（按 音源+id 前缀匹配任意扩展名）。
+    /// 明确是网页/JSON 错误页或明显残缺/试听片段的缓存直接删除；多个候选时取体积最大的
+    /// 已知音频文件，魔数未知的二进制暂保留（交解码器判定，避免误删冷门编码）。
+    /// </summary>
+    private static string? FindExistingCache(SongTrack track)
+    {
+        string prefix = CacheKeyPrefix(track);
+        string dir = SettingsStore.Load().ResolveCacheDir();
+        if (!Directory.Exists(dir)) return null;
+
+        string? best = null;
+        long bestLen = -1;
+        foreach (var file in Directory.EnumerateFiles(dir, prefix + ".*"))
+        {
+            try
+            {
+                var fi = new FileInfo(file);
+                if (fi.Length <= 0) { TryDeleteFile(file); continue; }
+
+                string? kind = AudioSniffer.DetectFile(file);
+                if (kind == "text") { TryDeleteFile(file); continue; }
+                if (IsSuspiciouslySmall(track, fi.Length)) { TryDeleteFile(file); continue; }
+
+                if (kind is not null)
+                {
+                    if (fi.Length > bestLen) { best = file; bestLen = fi.Length; }
+                }
+                else if (best is null)
+                {
+                    best = file;
+                }
+            }
+            catch { }
+        }
+        return best;
     }
 
     /// <summary>判断缓存是否明显偏小（残缺/试听/错误页残留）：按声明时长以 64kbps 下限估算，低于六成视为可疑。</summary>
@@ -729,6 +997,7 @@ public sealed class VlcPlayer
     {
         AppLog.Error($"标记失败：{track.Title} | {message}");
         track.IsFailed = true;
+        FailedTrackStore.Mark(track, message);
         ErrorOccurred?.Invoke(message);
 
         if (Queue.Count == 0 || Queue.All(t => t.IsFailed)) { StopAndReset(); return; }

@@ -6,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using Player.Core.Models;
+using Player.Core.Player;
 
 namespace Player.Views;
 
@@ -24,6 +25,12 @@ public partial class SongListView : UserControl
 
     /// <summary>当前是否处于批量操作模式（显示复选框、允许多选）。</summary>
     public bool BatchMode { get; private set; }
+
+    /// <summary>
+    /// 是否禁止对“无有效音源”的失败置灰行弹出右键菜单（在线搜索页启用）。
+    /// 失败行已无法播放/解析，右键播放类操作无意义，直接拦截。
+    /// </summary>
+    public bool BlockMenuForFailed { get; set; }
 
     public SongListView()
     {
@@ -68,6 +75,8 @@ public partial class SongListView : UserControl
     public void SetItems(IEnumerable<SongTrack> tracks)
     {
         var list = tracks.ToList();
+        // 恢复失败置灰持久化状态（搜索/本地/歌单等所有共用此列表的页面统一生效）
+        FailedTrackStore.ApplyAll(list);
         foreach (var t in list) { t.ShowCheckbox = BatchMode; }
         PartList.ItemsSource = list;
         RefreshChecks();
@@ -129,7 +138,14 @@ public partial class SongListView : UserControl
         PartList.ContextMenu = menu;
         menu.Opening += (_, e) =>
         {
-            if (!_rightClickOnItem) e.Cancel = true;
+            // 空白区右键不弹菜单
+            if (!_rightClickOnItem) { e.Cancel = true; return; }
+            // 在线搜索结果中的失败置灰行：不弹右键菜单
+            if (BlockMenuForFailed &&
+                PartList.SelectedItem is SongTrack failed && failed.IsFailed)
+            {
+                e.Cancel = true;
+            }
         };
     }
 
