@@ -97,7 +97,7 @@
     只保留解码/重采样/缩放必需的 5 个库；avdevice/avfilter/postproc 本播放器用不到，不打包。
   -->
   <ItemGroup>
-    <Content Include="native\ffmpeg\*.dll" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true">
+    <Content Include="native\ffmpeg\*.dll" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('native\ffmpeg\avcodec-63.dll')">
       <Link>%(Filename)%(Extension)</Link>
     </Content>
   </ItemGroup>
