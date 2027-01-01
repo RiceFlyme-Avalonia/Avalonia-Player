@@ -65,7 +65,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path native\ffmpeg | Out-Null
-          gh release download deps-ffmpeg-63.24 --repo RiceFlyme/Avalonia-Player --pattern 'ffmpeg-*-win-x64-shared.zip' --dir $env:RUNNER_TEMP --clobber
+          gh release download deps-ffmpeg-63.24 --repo RiceFlyme-Avalonia/Avalonia-Player --pattern 'ffmpeg-*-win-x64-shared.zip' --dir $env:RUNNER_TEMP --clobber
           $z = Get-ChildItem $env:RUNNER_TEMP -Filter 'ffmpeg-*-win-x64-shared.zip' | Select-Object -First 1
           if (-not $z) { throw '未下载到 FFmpeg 依赖包' }
           Expand-Archive -LiteralPath $z.FullName -DestinationPath native\ffmpeg -Force

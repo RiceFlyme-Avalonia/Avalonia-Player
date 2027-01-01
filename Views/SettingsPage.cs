@@ -33,11 +33,6 @@ public sealed class SettingsPage : UserControl
     private readonly ToggleSwitch _shellMenuBox = new();
     private readonly Button _shellEditBtn = new();
 
-    // Win11 经典完整右键菜单（仅 Win11 显示；系统级 CLSID 开关 + 重启资源管理器）
-    private readonly ToggleSwitch _classicMenuBox = new();
-    private readonly Button _restartExplorerBtn = new();
-    private bool _suppressClassicEvent;
-
     // 下载设置
     private readonly ComboBox _namingBox = new();
     private readonly ComboBox _dlQualityBox = new();
@@ -174,79 +169,28 @@ public sealed class SettingsPage : UserControl
             ShellContextMenu.SetEnabled(on, _settings);
         };
 
-        // 仅用户手动点击开关时引导（程序化回显 / 恢复默认只改 IsChecked，不触发 Click，避免弹窗打断）。
-        _shellMenuBox.Click += async (_, _) =>
-        {
-            if (_shellMenuBox.IsChecked != true) return;
-            if (!ClassicContextMenu.IsWindows11 || ClassicContextMenu.IsEnabled()) return;
-            if (TopLevel.GetTopLevel(this) is not Window owner) return;
-
-            var (ok, _) = await ConfirmDialog.ShowAsync(owner,
-                "需要经典右键菜单",
-                "Win11 新版右键菜单默认不显示“媒体播放器”级联菜单。\n是否现在启用 Windows 经典完整右键菜单并重启资源管理器？\n（重启会关闭已打开的文件夹窗口，不影响其他程序）",
-                "启用并重启");
-            if (ok)
-                await SetClassicMenuAsync(true, askRestart: true);
-        };
-
         // 关闭自启动时禁用方式下拉
         _startMethodBox.IsEnabled = _autoStartBox.IsChecked == true;
         _autoStartBox.IsCheckedChanged += (_, _) => _startMethodBox.IsEnabled = _autoStartBox.IsChecked == true;
 
+        // Win11 新版紧凑菜单不直接显示传统级联项：在“启动”卡片底部提示入口（不再提供全局强制经典菜单开关）。
+        Control? shellHint = ClassicContextMenu.IsWindows11
+            ? new TextBlock
+            {
+                Text = "Win11 新版右键菜单中请点击“显示更多选项”（或选中文件后按 Shift+F10）查看本播放器菜单；Windows 10 及更早系统直接显示。",
+                FontSize = 11,
+                TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+                Foreground = ThemePalette.GetBrush(ThemeToken.TextSecondary),
+                Margin = new Avalonia.Thickness(14, 0, 14, 12),
+            }
+            : null;
         panel.Children.Add(MakeGroup("启动", new[]
         {
             MakeRow("开机自启动", _autoStartBox),
             MakeRow("启动方式", _startMethodBox),
             MakeRow("自动播放歌曲", _autoPlayBox),
             MakeRow("资源管理器右键菜单", shellRow),
-        }, twoColumn: true));
-
-        // ---- Win11 经典完整右键菜单（仅 Win11；Win10 本身即经典菜单） ----
-        if (ClassicContextMenu.IsWindows11)
-        {
-            _suppressClassicEvent = true;
-            _classicMenuBox.IsChecked = ClassicContextMenu.IsEnabled();
-            _suppressClassicEvent = false;
-
-            _restartExplorerBtn.Content = "立即重启资源管理器";
-            _restartExplorerBtn.Height = 30;
-            _restartExplorerBtn.MinWidth = 150;
-            _restartExplorerBtn.HorizontalAlignment = HorizontalAlignment.Left;
-            _restartExplorerBtn.Click += async (_, _) => await PromptRestartExplorer();
-
-            _classicMenuBox.IsCheckedChanged += async (_, _) =>
-            {
-                if (_suppressClassicEvent) return;
-                bool on = _classicMenuBox.IsChecked == true;
-                if (on) ClassicContextMenu.Enable();
-                else ClassicContextMenu.Disable();
-                await PromptRestartExplorer();
-            };
-
-            var classicRow = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 12,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            classicRow.Children.Add(_classicMenuBox);
-            classicRow.Children.Add(_restartExplorerBtn);
-
-            var classicHint = new TextBlock
-            {
-                Text = "Win11 新版右键菜单默认不显示本播放器的级联菜单。开启后恢复 Windows 经典完整右键菜单（对所有程序生效），并需重启资源管理器；关闭可恢复 Win11 默认菜单。",
-                TextWrapping = Avalonia.Media.TextWrapping.Wrap,
-                FontSize = 11,
-                Margin = new Avalonia.Thickness(90, 2, 0, 0),
-                Foreground = ThemePalette.GetBrush(ThemeToken.TextSecondary),
-            };
-
-            panel.Children.Add(MakeGroup("Win11 右键菜单", new Control[]
-            {
-                MakeRow("经典完整菜单", classicRow),
-                classicHint,
-            }));
-        }
+        }, twoColumn: true, footer: shellHint));
 
         // ---- 皮肤分组（卡片预览弹窗，选择即时生效） ----
         _skinOpenBtn = new Button
@@ -582,30 +526,6 @@ public sealed class SettingsPage : UserControl
         await dlg.ShowDialog<bool>(owner);
     }
 
-    /// <summary>写入/清除经典菜单 CLSID 并同步开关；可选询问重启资源管理器。</summary>
-    private async Task SetClassicMenuAsync(bool on, bool askRestart)
-    {
-        if (on) ClassicContextMenu.Enable();
-        else ClassicContextMenu.Disable();
-
-        _suppressClassicEvent = true;
-        _classicMenuBox.IsChecked = on;
-        _suppressClassicEvent = false;
-
-        if (askRestart) await PromptRestartExplorer();
-    }
-
-    /// <summary>询问是否立即重启资源管理器使菜单样式生效；取消则稍后可用按钮手动重启。</summary>
-    private async Task PromptRestartExplorer()
-    {
-        if (TopLevel.GetTopLevel(this) is not Window owner) return;
-        var (ok, _) = await ConfirmDialog.ShowAsync(owner,
-            "重启资源管理器",
-            "菜单样式需要重启资源管理器才能生效。\n是否立即重启？重启会关闭已打开的文件夹窗口，任务栏短暂闪烁，不影响其他程序；选择“取消”可稍后点击“立即重启资源管理器”。",
-            "立即重启");
-        if (ok) ClassicContextMenu.RestartExplorer();
-    }
-
     /// <summary>应用控件值到模型并保存，按需通知/返回。</summary>
     private void SaveAndNotify(bool goBack)
     {
@@ -709,12 +629,6 @@ public sealed class SettingsPage : UserControl
         _autoPlayBox.IsChecked = _settings.自动播放歌曲 == "是";
         _shellMenuBox.IsChecked = _settings.资源管理器菜单 != "否";
         _shellEditBtn.IsEnabled = _shellMenuBox.IsChecked == true;
-        if (ClassicContextMenu.IsWindows11)
-        {
-            _suppressClassicEvent = true;
-            _classicMenuBox.IsChecked = ClassicContextMenu.IsEnabled();
-            _suppressClassicEvent = false;
-        }
         _namingBox.SelectedItem = _settings.下载命名;
         _dlQualityBox.SelectedItem = AudioQuality.Normalize(_settings.下载音质);
         _dlDirLabel.Text = DescribeDownloadDir(_dlDir);
@@ -956,7 +870,7 @@ public sealed class SettingsPage : UserControl
     }
 
     /// <summary>构造分组卡片（标题 + 行列表）；twoColumn 时行按左右两列排布。</summary>
-    private Control MakeGroup(string title, IEnumerable<Control> rows, bool twoColumn = false)
+    private Control MakeGroup(string title, IEnumerable<Control> rows, bool twoColumn = false, Control? footer = null)
     {
         Control content;
         if (twoColumn)
@@ -990,24 +904,26 @@ public sealed class SettingsPage : UserControl
             foreach (var r in rows) panel.Children.Add(r);
             content = panel;
         }
+        var groupBody = new StackPanel
+        {
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = title, FontWeight = Avalonia.Media.FontWeight.SemiBold, FontSize = 13,
+                    Foreground = ThemePalette.GetBrush(ThemeToken.TextPrimary),
+                },
+                content,
+            },
+        };
+        if (footer is not null) groupBody.Children.Add(footer);
         var border = new Border
         {
             Background = ThemePalette.GetBrush(ThemeToken.GroupBack),
             BorderBrush = ThemePalette.GetBrush(ThemeToken.Border),
             BorderThickness = new Avalonia.Thickness(1),
             CornerRadius = new Avalonia.CornerRadius(6),
-            Child = new StackPanel
-            {
-                Children =
-                {
-                    new TextBlock
-                    {
-                        Text = title, FontWeight = Avalonia.Media.FontWeight.SemiBold, FontSize = 13,
-                        Foreground = ThemePalette.GetBrush(ThemeToken.TextPrimary),
-                    },
-                    content,
-                },
-            },
+            Child = groupBody,
         };
         _groups.Add(border);
         return border;

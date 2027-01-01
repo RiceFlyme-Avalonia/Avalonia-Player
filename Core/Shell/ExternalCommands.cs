@@ -19,7 +19,7 @@ namespace Player.Core.Shell;
 /// </summary>
 public static class ExternalCommands
 {
-    /// <param name="addLocalAsync">把外部文件加入“本地歌曲”手动列表并刷新（由 MainWindow 接 LocalPage）。</param>
+    /// <param name="addLocalAsync">把外部曲目合并进本地歌曲库并刷新（由 MainWindow 接 LocalPage）。</param>
     public static async Task HandleAsync(
         string[] args,
         Window owner,
@@ -27,7 +27,7 @@ public static class ExternalCommands
         Action? showPlayPage = null,
         Action? showLocalPage = null,
         Action? showPlaylistPage = null,
-        Func<List<string>, Task>? addLocalAsync = null)
+        Func<List<SongTrack>, Task>? addLocalAsync = null)
     {
         if (args is null || args.Length == 0) return;
 
@@ -84,9 +84,9 @@ public static class ExternalCommands
 
             case "add-local":
                 if (addLocalAsync is not null)
-                    await addLocalAsync(files).ConfigureAwait(true);
+                    await addLocalAsync(tracks).ConfigureAwait(true);
                 else
-                    await AddLocalFallbackAsync(files).ConfigureAwait(true);
+                    await AddLocalFallbackAsync(tracks).ConfigureAwait(true);
                 showLocalPage?.Invoke();
                 notify?.Invoke($"已添加 {tracks.Count} 首到本地歌曲");
                 break;
@@ -94,9 +94,11 @@ public static class ExternalCommands
             case "add-playlist":
                 if (!string.IsNullOrEmpty(playlistId) && PlaylistManager.Get(playlistId) is { } pl)
                 {
-                    PlaylistManager.AddTracks(pl.Id, tracks);
+                    int added = PlaylistManager.AddTracks(pl.Id, tracks);
                     showPlaylistPage?.Invoke();
-                    notify?.Invoke($"已添加 {tracks.Count} 首到歌单《{pl.Name}》");
+                    // 全部已在歌单：静默跳过，不弹“已添加 0 首”；仅在确有新增时提示实际数量。
+                    if (added > 0)
+                        notify?.Invoke($"已添加 {added} 首到歌单《{pl.Name}》");
                 }
                 else
                 {
@@ -112,16 +114,10 @@ public static class ExternalCommands
         }
     }
 
-    /// <summary>未接 LocalPage 时的兜底：仅写“手动文件”并保存（不刷新界面）。</summary>
-    private static Task AddLocalFallbackAsync(List<string> files)
+    /// <summary>未接 LocalPage 时的兜底：直接合并进 local-songs.json（不刷新界面）。</summary>
+    private static Task AddLocalFallbackAsync(List<SongTrack> tracks)
     {
-        var settings = SettingsStore.Load();
-        var existing = settings.手动文件
-            .Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var f in files) existing.Add(f);
-        settings.手动文件 = string.Join("|", existing);
-        SettingsStore.Save(settings);
+        LocalSongStore.AddTracks(tracks, out _, out _);
         return Task.CompletedTask;
     }
 

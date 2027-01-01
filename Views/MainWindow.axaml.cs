@@ -85,6 +85,14 @@ public sealed partial class MainWindow : Window
             if (SettingsStore.Load().自动进播放页 == "是") SwitchMode("playing");
         };
         _localPage.SearchRequested = OnMenuSearch;
+        // 主动“自动扫描”前由本地页请求清空全局搜索框：同步清掉本页筛选词与输入框，避免旧关键词把新结果滤空。
+        _localPage.ClearSearchRequested += () =>
+        {
+            _filterText["local"] = "";
+            _suppressFilter = true;
+            SearchBox.Text = "";
+            _suppressFilter = false;
+        };
 
         _playingPage = new NowPlayingPage();
         _playingPage.SearchRequested = OnMenuSearch;
@@ -121,6 +129,10 @@ public sealed partial class MainWindow : Window
         var pendingCommand = InstanceManager.TakePendingCommand();
         if (pendingCommand is { Length: > 0 })
             Dispatcher.UIThread.Post(() => { ShowMain(); DispatchExternalCommand(pendingCommand); });
+
+        // 旧版“Win11 经典完整菜单”会全局屏蔽 Win11 新菜单 CLSID；该设置项已移除，
+        // 启动时一次性清理屏蔽项，恢复系统默认菜单样式（传统级联在 Win11“显示更多选项”、Win10 直接显示）。
+        try { ClassicContextMenu.Disable(); } catch { /* 清理失败不影响启动 */ }
 
         // 按设置同步资源管理器右键菜单：开启则注册/幂等刷新，关闭则彻底注销，
         // 避免“开关显示关、旧菜单仍残留”；歌单增删改后同样幂等同步（Sync 内部按总开关决定注册或清理）。
@@ -292,11 +304,20 @@ public sealed partial class MainWindow : Window
         DownloadManager.Instance.Restore();
         player.RestoreState();
 
-        // 有下载完成项时刷新本地歌曲页（已下载曲目已入库手动文件）
+        // 下载完成时 DownloadManager.RegisterAsLocal 已把曲目合并进 local-songs.json；
+        // 这里仅在“本次会话新完成”的下载出现时静默重载本地页（不扫目录、不打断批量操作）。
+        // 启动前已完成的历史下载计入基线，避免恢复任务时把已清空的歌曲重新带回列表。
+        var completedDownloadIds = new HashSet<string>(
+            DownloadManager.Instance.Items
+                .Where(i => i.Status == DownloadStatus.Completed && !string.IsNullOrEmpty(i.Id))
+                .Select(i => i.Id!),
+            StringComparer.Ordinal);
         DownloadManager.Instance.Changed += () => Dispatcher.UIThread.Post(() =>
         {
-            if (DownloadManager.Instance.Items.Any(i => i.Status == DownloadStatus.Completed))
-                _ = _localPage.Scan();
+            bool hasFresh = DownloadManager.Instance.Items.Any(i =>
+                i.Status == DownloadStatus.Completed &&
+                !string.IsNullOrEmpty(i.Id) && completedDownloadIds.Add(i.Id!));
+            if (hasFresh) _ = _localPage.ReloadFromStoreAsync();
         });
 
         // 自动播放歌曲开关开启时续播恢复出的当前项（断点随恢复位置应用）
@@ -646,7 +667,7 @@ public sealed partial class MainWindow : Window
             showPlayPage: () => SwitchMode("playing"),
             showLocalPage: () => SwitchMode("local"),
             showPlaylistPage: () => SwitchMode("playlist"),
-            addLocalAsync: files => _localPage.AddExternalFilesAsync(files));
+            addLocalAsync: tracks => _localPage.AddExternalTracksAsync(tracks));
 
     private Window? _externalToast;
     private CancellationTokenSource? _externalToastCts;

@@ -17,6 +17,20 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            // UI 线程（按钮点击/绑定/布局）未处理异常统一落盘，避免被 Avalonia 静默吞掉导致“点了没反应”且无日志。
+            Avalonia.Threading.Dispatcher.UIThread.UnhandledException += (_, e) =>
+            {
+                Core.AppLog.Error("UI 线程未处理异常", e.Exception);
+                try
+                {
+                    System.IO.File.AppendAllText(
+                        System.IO.Path.Combine(Core.Paths.BaseDir, "crash.log"),
+                        $"{System.DateTime.Now:yyyy-MM-dd HH:mm:ss}{System.Environment.NewLine}{e.Exception}{System.Environment.NewLine}");
+                }
+                catch { }
+                e.Handled = true;
+            };
+
             // 字体注册早于任何窗体：只有 config\fonts 本地备用、系统未安装的字体走私有集合接入 FontManager
             Core.AvaloniaFonts.RegisterLocal();
 

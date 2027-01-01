@@ -69,8 +69,10 @@ public sealed class ScanFolderDialog : Window
         // ---------- 副标题 ----------
         var subTitle = new TextBlock
         {
-            Text = "每次启动播放器时，会自动扫描下列文件夹",
-            FontSize = 11, Margin = new Thickness(0, 8, 0, 6),
+            Text = "仅在点击“确认并立即扫描”时扫描下列文件夹，把新歌合并到本地歌曲库（已有的歌曲保留，不会删除）；启动播放器不会自动扫描。",
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 8, 0, 6),
             Foreground = ThemePalette.GetBrush(ThemeToken.TextSecondary),
         };
 

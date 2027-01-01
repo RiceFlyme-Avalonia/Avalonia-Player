@@ -2,7 +2,7 @@
 
 基于 **Avalonia UI 12 + .NET 10（C#）** 的桌面音乐播放器，使用 **FFmpeg** 解码、**NAudio** 输出，支持在线搜索、本地歌曲与播放页三种模式，兼容 ape / flac / mp3 等常见格式，并提供歌词、下载、多皮肤与欢迎窗口等功能。
 
-> 当前版本：**v1.0.15**　|　目标框架：`net10.0-windows`　|　平台：Windows 10/11 x64
+> 当前版本：**v1.2.0**　|　目标框架：`net10.0-windows`　|　平台：Windows 10/11 x64
 
 ## 功能特性
 
@@ -85,7 +85,9 @@ Avalonia-Player/
 
 <!-- SCREENSHOTS:END -->
 
+
 ## 许可
+
 本项目基于 [MIT License](LICENSE) 开源，版权所有 © 2026 RiceFlyme。
 
 > 第三方组件（如 Avalonia 等 NuGet 依赖）遵循其各自许可证，具体以各依赖包内的 LICENSE 为准。

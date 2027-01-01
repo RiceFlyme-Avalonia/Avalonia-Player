@@ -50,6 +50,14 @@ public static class MusicResolver
                     if (ys is not null) list.Add(ys);
                     break;
                 }
+                case "咪咕":
+                {
+                    // 咪咕为独立音源，复合 id 内含 contentId/copyrightId/档位表/歌词地址
+                    var mg = await MiguClient
+                        .ResolveAsync(track.MiguId ?? "", quality).ConfigureAwait(false);
+                    if (mg is not null) list.Add(mg);
+                    break;
+                }
                 default:
                     list.AddRange(await NetEaseClient
                         .ResolveCandidatesAsync(track, quality).ConfigureAwait(false));

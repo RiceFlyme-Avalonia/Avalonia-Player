@@ -8,6 +8,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Player.Core;
 using Player.Core.Local;
@@ -20,8 +21,9 @@ namespace Player.Views;
 
 /// <summary>
 /// 本地歌曲页：顶部【手动添加】【自动扫描文件夹】+ 视图切换（详细数据 / 平铺 / 文件夹）。
-/// 歌曲来源 = 自动扫描（设置目录，按时长/格式规则过滤）+ 手动添加文件（不过滤），
-/// 两者均持久化到 settings.json，合并后按文件路径去重。
+/// 歌曲唯一数据源是 config\local-songs.json（<see cref="LocalSongStore"/>）：
+/// 启动只读取该文件、不扫描任何目录；手动扫描/手动添加/右键加入/下载完成按路径合并入库；
+/// 清空、移除、批量删除只改 JSON（磁盘文件保留），仅“删除文件”菜单会删盘。
 /// 三种视图共享同一份过滤/排序数据；右键支持播放、下一首、打开位置、排序与再搜索。
 /// 文件夹视图为两级导航：一级只以大图标列出文件夹，进入后二级以详细数据视图显示该目录歌曲。
 /// </summary>
@@ -55,6 +57,9 @@ public class LocalPage : UserControl
     /// <summary>一键去重筛选模式：列表只保留重复组内的曲目（运行期临时状态）。</summary>
     private bool _dedupOnly;
 
+    /// <summary>首次启动一次性固化迁移任务（local-songs.json 不存在时扫描旧目录并落盘）；之后启动只读 JSON。</summary>
+    private Task? _initialLoadTask;
+
     /// <summary>本地开始播放时触发（无参），供 MainWindow 切换到播放页。</summary>
     public event Action? PlaybackStarted;
 
@@ -66,6 +71,9 @@ public class LocalPage : UserControl
 
     /// <summary>最近一次扫描被跳过的加密音频文件数（.kgm/.kgg 等），供手动添加/扫描后提示。</summary>
     public int LastEncryptedSkipped { get; private set; }
+
+    /// <summary>用户主动“自动扫描”前请求 MainWindow 清空全局搜索框（避免旧筛选词把新结果滤空）。</summary>
+    public event Action? ClearSearchRequested;
 
     public LocalPage()
     {
@@ -182,7 +190,7 @@ public class LocalPage : UserControl
             SortBy,
             () => _sortKey,
             kw => SearchRequested?.Invoke(kw),
-            ClearVisible,
+            async () => await ClearVisibleAsync(),
             () => TopLevel.GetTopLevel(this) as Window,
             AddToPlaylist,
             ToggleBatch,
@@ -195,7 +203,7 @@ public class LocalPage : UserControl
             () => _ = DeleteCheckedWithFilesAsync());
     }
 
-    /// <summary>仅从列表删除曲目（保留磁盘文件）：摘内存列表、手动文件移除、记入忽略列表。</summary>
+    /// <summary>仅从歌曲库移除曲目（保留磁盘文件）：从 local-songs.json 摘除并刷新。</summary>
     private void RemoveTrackSingle(SongTrack track) => RemoveTracks(new[] { track });
 
     /// <summary>打开歌曲信息弹窗（批量态下仍可对单曲查看）。</summary>
@@ -568,7 +576,7 @@ public class LocalPage : UserControl
     // ---------- 手动添加 / 自动扫描 ----------
 
     /// <summary>
-    /// 手动添加：文件选择器支持单个或多选，加入“手动文件”并持久化，然后重新扫描。
+    /// 手动添加：文件选择器支持单个或多选，读取标签后合并进 local-songs.json。
     /// </summary>
     private async Task ManualAddAsync()
     {
@@ -592,8 +600,8 @@ public class LocalPage : UserControl
     }
 
     /// <summary>
-    /// 把外部传入的本地文件（资源管理器右键菜单等）并入 settings.手动文件（| 分隔、去重保序），
-    /// 保存后立即重新扫描。供右键“添加到本地歌曲”复用。
+    /// 把外部传入的本地文件路径（文件选择器、资源管理器右键“添加到本地歌曲”等）读取标签后
+    /// 合并进 local-songs.json。供手动添加与外部命令复用。
     /// </summary>
     public async Task AddExternalFilesAsync(IEnumerable<string> paths)
     {
@@ -605,16 +613,41 @@ public class LocalPage : UserControl
             .ToList();
         if (incoming.Count == 0) return;
 
-        var settings = SettingsStore.Load();
-        var existing = settings.手动文件.Split(
-            '|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var f in incoming)
-            existing.Add(f);
+        int encrypted = 0;
+        var tracks = await Task.Run(() => LocalLibrary.ReadFiles(incoming, out encrypted));
+        await AddExternalTracksAsync(tracks, encrypted);
+    }
 
-        settings.手动文件 = string.Join("|", existing);
-        SettingsStore.Save(settings);
-        await Scan();
+    /// <summary>
+    /// 把已读取标签的本地曲目（外部命令已读，避免重复 TagLib）合并进歌曲库并刷新。
+    /// 已在库中的同路径曲目跳过；encryptedSkipped 为本次被拦截的加密文件数，用于手动添加后的提示。
+    /// </summary>
+    public async Task AddExternalTracksAsync(IEnumerable<SongTrack> tracks, int encryptedSkipped = 0)
+    {
+        await EnsureInitialLoadedAsync();
+
+        var list = tracks.Where(t => !string.IsNullOrWhiteSpace(t.FilePath)).ToList();
+        LastEncryptedSkipped = encryptedSkipped;
+        if (list.Count == 0)
+        {
+            await NotifyEncryptedSkippedAsync();
+            return;
+        }
+
+        // 已在库的路径不再重复合并（外部命令可能对同一批文件重复触发）。
+        var existingPaths = _all
+            .Where(t => !string.IsNullOrWhiteSpace(t.FilePath))
+            .Select(t => t.FilePath!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var fresh = list.Where(t => !existingPaths.Contains(t.FilePath!)).ToList();
+
+        if (fresh.Count > 0)
+        {
+            _all = LocalSongStore.AddTracks(fresh, out int added, out int updated);
+            AppLog.Info($"[本地添加] 新增 {added}，更新 {updated}，库内共 {_all.Count} 首，加密跳过 {encryptedSkipped}");
+            ApplySort();
+            ApplyFilter();
+        }
         await NotifyEncryptedSkippedAsync();
     }
 
@@ -624,11 +657,25 @@ public class LocalPage : UserControl
         if (TopLevel.GetTopLevel(this) is not Window owner) return;
         var settings = SettingsStore.Load();
         bool confirmed = await ScanFolderDialog.ShowAsync(owner, settings);
-        if (confirmed)
+        if (!confirmed) return;
+
+        // 主动扫描 = 全新结果集：先清搜索词/文件夹导航/去重批量态，并让 MainWindow 同步清空全局搜索框，
+        // 避免上一次残留的筛选词把新扫出的歌曲滤成 0 行（表现为加密提示后列表空白、批量按钮像失灵）。
+        ResetTransientFilters();
+        ClearSearchRequested?.Invoke();
+
+        await Scan();
+        await NotifyEncryptedSkippedAsync();
+
+        // 模态弹窗关闭后到布局优先级再强制重绑/重排一次，规避 ListBox 虚拟化在模态关闭后未及时刷新。
+        await Dispatcher.UIThread.InvokeAsync(() =>
         {
-            await Scan();
-            await NotifyEncryptedSkippedAsync();
-        }
+            ApplyFilter();
+            _detailView.InvalidateMeasure();
+            _detailView.InvalidateArrange();
+            _folderDetail.InvalidateMeasure();
+            _folderDetail.InvalidateArrange();
+        }, DispatcherPriority.Background);
     }
 
     /// <summary>手动添加/扫描后，若有加密格式文件被过滤，弹一次说明（启动自动扫描不调用）。</summary>
@@ -647,77 +694,125 @@ public class LocalPage : UserControl
     }
 
     /// <summary>
-    /// 重新扫描：自动扫描目录（按规则过滤）+ 手动文件（不过滤），
-    /// 合并后按文件路径去重。TagLib 较慢，读取放后台线程。
+    /// 手动扫描“自动扫描文件夹”弹窗配置的目录（按时长/格式规则过滤），
+    /// 结果按文件路径合并进 local-songs.json（新增/更新，不删除库中其它歌曲）。
+    /// TagLib 读取放后台线程。启动时不调用本方法（启动只读 JSON）。
     /// </summary>
     public async Task Scan()
     {
+        await EnsureInitialLoadedAsync();
+
         var settings = SettingsStore.Load();
         var dirs = LocalDirsStore.Load();
-        var manualFiles = settings.手动文件.Split(
-            '|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var ignored = settings.忽略文件.Split(
-            '|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var filter = LocalLibrary.BuildFilter(settings.扫描时长, settings.扫描格式);
 
-        int encryptedScan = 0, encryptedManual = 0;
-        var scanned = await Task.Run(() => LocalLibrary.Scan(dirs, filter, out encryptedScan));
-        var manual = await Task.Run(() => LocalLibrary.ReadFiles(manualFiles, out encryptedManual));
-        LastEncryptedSkipped = encryptedScan + encryptedManual;
+        int encrypted = 0;
+        var scanned = await Task.Run(() => LocalLibrary.Scan(dirs, filter, out encrypted));
+        LastEncryptedSkipped = encrypted;
 
-        var merged = new List<SongTrack>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var t in scanned.Concat(manual))
-        {
-            if (string.IsNullOrEmpty(t.FilePath)) continue;
-            if (ignored.Contains(t.FilePath)) continue; // 已被“清空列表”移除，重扫不再带回
-            if (seen.Add(t.FilePath)) merged.Add(t);
-        }
+        _all = LocalSongStore.AddTracks(scanned, out int added, out int updated);
 
-        _all = merged;
+        // 数据合并后旧的去重分组/勾选已失效，统一退出临时筛选与批量模式（幂等）。
+        ResetDedupAndBatch();
+
+        AppLog.Info($"[本地扫描] 手动扫描目录 {dirs.Count} 个，候选返回 {scanned.Count} 首；新增 {added}，更新 {updated}，库内共 {_all.Count} 首，加密跳过 {encrypted}；搜索词='{_filter}' 视图={_currentView} 文件夹导航='{_folderNav}' 去重={_dedupOnly} 批量={_batchMode}");
+
         ApplySort();
         ApplyFilter();
     }
 
+    /// <summary>退出“一键去重”临时筛选与批量模式，复位按钮、专辑表头与全部去重/勾选标记。数据重建后调用。</summary>
+    private void ResetDedupAndBatch()
+    {
+        _dedupOnly = false;
+        _batchMode = false;
+        _detailView.SetBatchMode(false);
+        _folderDetail.SetBatchMode(false);
+        _btnBatch.Content = "批量操作";
+        _detailView.SetAlbumHeader(false);
+        _folderDetail.SetAlbumHeader(false);
+        foreach (var t in _all)
+        {
+            t.DupGroup = -1;
+            t.DupWorse = false;
+            t.AlbumOverride = null;
+            t.IsChecked = false;
+        }
+    }
+
+    /// <summary>用户主动发起全新扫描前，清空会把结果滤空的临时状态：搜索词、文件夹二级导航、去重/批量。</summary>
+    private void ResetTransientFilters()
+    {
+        _filter = "";
+        _folderNav = "";
+        ResetDedupAndBatch();
+    }
+
     /// <summary>
-    /// 清空当前列表显示的部分：搜索筛选结果，或文件夹二级视图下当前目录内条目；
-    /// 未显示部分保留。手动添加的文件从手动文件摘除，扫描目录来源记入忽略列表，重扫不恢复。
+    /// 清空当前列表显示的部分：搜索筛选结果，或文件夹二级视图下当前目录内条目；未显示部分保留。
+    /// 先弹确认并标明实际范围与数量，可勾选同时删除磁盘文件；仅移除时只从 local-songs.json 摘除，
+    /// 磁盘文件保留，之后可重新“自动扫描文件夹”或“手动添加”恢复。
     /// </summary>
-    private void ClearVisible()
+    private async Task ClearVisibleAsync()
     {
         IEnumerable<SongTrack> visible = _filtered;
+        string scope;
         if (_currentView == "文件夹" && _folderNav.Length > 0)
         {
             visible = _filtered.Where(t =>
                 string.Equals(Path.GetDirectoryName(t.FilePath) ?? "",
                     _folderNav, StringComparison.OrdinalIgnoreCase));
+            string folder = Path.GetFileName(_folderNav.TrimEnd('\\', '/'));
+            scope = $"当前文件夹「{(!string.IsNullOrEmpty(folder) ? folder : _folderNav)}」内";
+        }
+        else if (!string.IsNullOrWhiteSpace(_filter))
+        {
+            scope = $"当前搜索结果（关键词“{_filter.Trim()}”）";
+        }
+        else
+        {
+            scope = "本地歌曲列表";
         }
 
         var removed = visible.ToList();
         if (removed.Count == 0) return;
+        if (TopLevel.GetTopLevel(this) is not Window owner) return;
 
-        var settings = SettingsStore.Load();
-        var manual = settings.手动文件.Split(
-            '|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var ignored = settings.忽略文件.Split(
-            '|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        int fileCount = removed.Count(t =>
+            !string.IsNullOrEmpty(t.FilePath) && System.IO.File.Exists(t.FilePath));
 
-        foreach (var t in removed)
+        var (ok, deleteFiles) = await ConfirmDialog.ShowAsync(
+            owner,
+            "清空列表",
+            $"将清空{scope}的 {removed.Count} 首歌曲。\n" +
+            "默认仅从本地歌曲库移除（local-songs.json），磁盘文件保留；" +
+            "之后可重新“自动扫描文件夹”或“手动添加”恢复。" +
+            (fileCount > 0
+                ? $"\n勾选下方选项可同时删除 {fileCount} 个磁盘文件，删除后不可恢复。"
+                : "\n这些条目没有可删除的本地文件。"),
+            "清空",
+            fileCount > 0 ? "同时删除磁盘上的文件（不可恢复）" : null,
+            checkboxDefault: false,
+            danger: true);
+        if (!ok) return;
+
+        if (deleteFiles)
         {
-            if (string.IsNullOrEmpty(t.FilePath)) continue;
-            _all.Remove(t);
-            manual.Remove(t.FilePath);
-            if (!ignored.Contains(t.FilePath)) ignored.Add(t.FilePath);
+            foreach (var t in removed)
+            {
+                if (string.IsNullOrEmpty(t.FilePath)) continue;
+                try
+                {
+                    if (System.IO.File.Exists(t.FilePath)) System.IO.File.Delete(t.FilePath);
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Warn("清空列表删除磁盘文件失败：" + t.FilePath, ex);
+                }
+            }
         }
 
-        settings.手动文件 = string.Join("|", manual);
-        settings.忽略文件 = string.Join("|", ignored);
-        SettingsStore.Save(settings);
-
-        ApplyFilter();
+        RemoveTracks(removed);
     }
 
     // ---------- 批量操作 / 一键去重 ----------
@@ -728,6 +823,7 @@ public class LocalPage : UserControl
     /// <summary>设置批量模式状态并刷新视图与按钮文案；退出批量时复位去重标记与临时筛选。</summary>
     private void SetBatchModeUI(bool on)
     {
+        AppLog.Info($"[本地批量] SetBatchModeUI({on})；进入前 _batchMode={_batchMode}，_all={_all.Count}，_filtered={_filtered.Count}，搜索词='{_filter}'");
         _batchMode = on;
         if (!on)
         {
@@ -780,7 +876,7 @@ public class LocalPage : UserControl
         _folderDetail.PreCheck(_all.Where(t => t.DupWorse).ToHashSet());
     }
 
-    /// <summary>批量删除当前勾选的本地曲目：复用清空列表的持久化口径（摘除手动文件、记入忽略列表）。</summary>
+    /// <summary>批量移除当前勾选的本地曲目：只从 local-songs.json 摘除（磁盘文件保留）。</summary>
     private void DeleteChecked()
     {
         var checkedTracks = _detailView.CheckedItems()
@@ -835,30 +931,19 @@ public class LocalPage : UserControl
         RemoveTracks(checkedTracks);
     }
 
-    /// <summary>按显式曲目列表移除：从内存列表摘除，手动文件移除、扫描来源记入忽略列表，然后刷新。</summary>
+    /// <summary>
+    /// 按显式曲目列表移除：从 local-songs.json 与内存列表摘除（不删除磁盘文件），然后刷新。
+    /// 以磁盘 JSON 最新内容为基准移除，避免与下载线程并发入库互相覆盖。
+    /// </summary>
     private void RemoveTracks(IEnumerable<SongTrack> removed)
     {
-        var list = removed.ToList();
-        var settings = SettingsStore.Load();
-        var manual = settings.手动文件.Split(
-            '|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var ignored = settings.忽略文件.Split(
-            '|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var removedPaths = removed
+            .Where(t => !string.IsNullOrEmpty(t.FilePath))
+            .Select(t => t.FilePath!)
+            .ToList();
 
-        foreach (var t in list)
-        {
-            if (string.IsNullOrEmpty(t.FilePath)) continue;
-            _all.Remove(t);
-            manual.Remove(t.FilePath);
-            if (!ignored.Contains(t.FilePath)) ignored.Add(t.FilePath);
-        }
-
-        settings.手动文件 = string.Join("|", manual);
-        settings.忽略文件 = string.Join("|", ignored);
-        SettingsStore.Save(settings);
-
+        // 原子移除（锁内读-改-写），避免与下载线程并发入库互相覆盖。
+        _all = LocalSongStore.RemovePaths(removedPaths);
         ApplyFilter();
     }
 
@@ -894,15 +979,63 @@ public class LocalPage : UserControl
         ApplyFilter();
     }
 
-    /// <summary>启动时从设置恢复并扫描（有手动文件或扫描目录时）。</summary>
+    /// <summary>
+    /// 启动 / 设置保存后刷新：先确保首次一次性迁移完成，再以 local-songs.json 为准重新加载。
+    /// 启动本身绝不扫描目录；仅当歌曲库文件不存在（首次升级）时做一次固化迁移，之后只读 JSON。
+    /// </summary>
     public async Task RefreshFromSettings()
     {
-        var settings = SettingsStore.Load();
-        if (LocalDirsStore.Load().Count > 0 ||
-            !string.IsNullOrWhiteSpace(settings.手动文件))
-            await Scan();
+        await EnsureInitialLoadedAsync();
+        _all = LocalSongStore.LoadTracks();
+        ResetDedupAndBatch();
+        ApplySort();
+        ApplyFilter();
+    }
+
+    /// <summary>下载完成等后台已写入 JSON 后，静默重载并刷新（不主动退出批量/去重临时态）。</summary>
+    public async Task ReloadFromStoreAsync()
+    {
+        await EnsureInitialLoadedAsync();
+        _all = LocalSongStore.LoadTracks();
+        ApplySort();
+        ApplyFilter();
+    }
+
+    /// <summary>保证首次迁移只执行一次（并发调用共用同一个任务）。</summary>
+    private Task EnsureInitialLoadedAsync() => _initialLoadTask ??= LoadInitialAsync();
+
+    /// <summary>
+    /// 首次加载：local-songs.json 已存在则直接读取；不存在时（旧版本升级）把当前扫描目录与
+    /// 旧“手动文件”一次性扫描、合并并固化到 JSON。旧“忽略文件”黑名单已废弃，迁移时不再应用。
+    /// </summary>
+    private async Task LoadInitialAsync()
+    {
+        if (LocalSongStore.Exists())
+        {
+            _all = LocalSongStore.LoadTracks();
+        }
         else
-            ApplyFilter();
+        {
+            var settings = SettingsStore.Load();
+            var dirs = LocalDirsStore.Load();
+            var manualFiles = settings.手动文件.Split(
+                '|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var filter = LocalLibrary.BuildFilter(settings.扫描时长, settings.扫描格式);
+
+            int encryptedScan = 0, encryptedManual = 0;
+            var scanned = await Task.Run(() => LocalLibrary.Scan(dirs, filter, out encryptedScan));
+            var manual = await Task.Run(() => LocalLibrary.ReadFiles(manualFiles, out encryptedManual));
+            LastEncryptedSkipped = encryptedScan + encryptedManual;
+
+            // 锁内“首次判断 + 合并 + 落盘”原子完成：保留迁移期间并发下载/外部命令入库的歌曲；
+            // 即使扫描为空也写入 [] 标记，避免以后每次启动重复扫描。绝不用旧快照整体覆盖。
+            _all = LocalSongStore.InitializeAndMerge(scanned.Concat(manual), out int added, out int updated);
+            AppLog.Info($"[本地歌曲] 首次升级固化到 local-songs.json：扫描目录 {dirs.Count} 个，新增 {added}，更新 {updated}，共 {_all.Count} 首，加密跳过 {LastEncryptedSkipped}");
+        }
+
+        ResetDedupAndBatch();
+        ApplySort();
+        ApplyFilter();
     }
 
     /// <summary>双击/回车激活：只把该首加入队列并播放（不清空队列）。</summary>
@@ -974,6 +1107,11 @@ public class LocalPage : UserControl
 
     private void ApplyFilter()
     {
+        // 防御：去重分组只在“一键去重”时计算；重新扫描/数据重建后 DupGroup 全部回到 -1。
+        // 若仍停留在去重筛选态，会把列表过滤成空白，此时自动退出该临时筛选（批量勾选态由 Scan/退出按钮负责）。
+        if (_dedupOnly && !_all.Any(t => t.DupGroup >= 0))
+            _dedupOnly = false;
+
         IEnumerable<SongTrack> pool = _all;
 
         // 去重筛选模式：只列重复组内曲目（按组号相邻排列）
@@ -1007,6 +1145,13 @@ public class LocalPage : UserControl
         _folderDetail.SetAlbumHeader(_dedupOnly);
 
         ApplyViewVisibility();
+
+        // 诊断：有数据却被滤成 0 行时记录完整状态，便于区分“搜索词/去重/文件夹导航/视图可见性”。
+        if (_all.Count > 0 && _filtered.Count == 0)
+        {
+            int detailItems = _detailView.AllItems().Count;
+            AppLog.Warn($"[本地过滤] 有数据但结果为 0：_all={_all.Count} 搜索词='{_filter}' 去重={_dedupOnly} 批量={_batchMode} 视图={_currentView} 文件夹导航='{_folderNav}'；可见 detail={_detailView.IsVisible} tile={_tileList.IsVisible} folderGrid={_folderGrid.IsVisible} folderDetailHost={_folderDetailHost.IsVisible}；detailItems={detailItems}");
+        }
     }
 
     // ---------- 通用辅助 ----------

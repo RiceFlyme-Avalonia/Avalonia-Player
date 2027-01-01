@@ -89,6 +89,14 @@ public static class LocalLibrary
         {
             foreach (var f in SafeEnumerateFiles(dir))
             {
+                // 加密缓存（.kgm/.kgma/.kgg/.vpr，含 xxx.kgm.flac 双扩展名）优先拦截并计数：
+                // 无论最终扩展名是否在白名单内（裸 .kgma/.kgg 也计入提示），都不送进 TagLib/解码器。
+                if (VlcPlayer.IsEncryptedFile(f))
+                {
+                    encryptedSkipped++;
+                    continue;
+                }
+
                 string ext = Path.GetExtension(f).ToLowerInvariant();
                 if (Array.Exists(SupportedExtensions, e => e == ext) && (filter?.ExtensionAllowed(ext) ?? true))
                     files.Add(f);
@@ -97,19 +105,13 @@ public static class LocalLibrary
 
         foreach (var path in files.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
         {
-            // 加密格式（如 xxx.kgm.flac，扩展名是 .flac，必须按文件名分段识别）无法解码，扫描阶段直接过滤
-            if (VlcPlayer.IsEncryptedFile(path))
-            {
-                encryptedSkipped++;
-                continue;
-            }
-
             var track = ReadOne(path);
             // 时长过滤：标签读取失败（时长为 0）且设置了最小秒数时会被排除
             if (filter is not null && !filter.DurationAllowed(track.Duration)) continue;
             result.Add(track);
         }
 
+        AppLog.Info($"[本地扫描] 目录 {validDirs.Count} 个，候选音频 {files.Count} 个，加密跳过 {encryptedSkipped} 个，返回 {result.Count} 首");
         return result;
     }
 
@@ -133,20 +135,21 @@ public static class LocalLibrary
             if (string.IsNullOrWhiteSpace(raw)) continue;
             string path = raw.Trim();
             if (!System.IO.File.Exists(path)) continue;
+
+            // 加密缓存优先拦截并计数（含裸 .kgma/.kgg 与 .kgm.flac 双扩展名）
+            if (VlcPlayer.IsEncryptedFile(path))
+            {
+                encryptedSkipped++;
+                continue;
+            }
+
             string ext = Path.GetExtension(path).ToLowerInvariant();
             if (!Array.Exists(SupportedExtensions, e => e == ext)) continue;
             files.Add(path);
         }
 
         foreach (var path in files.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
-        {
-            if (VlcPlayer.IsEncryptedFile(path))
-            {
-                encryptedSkipped++;
-                continue;
-            }
             result.Add(ReadOne(path));
-        }
         return result;
     }
 

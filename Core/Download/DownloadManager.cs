@@ -312,7 +312,8 @@ public sealed class DownloadManager
         {
             if (rec.Track is null ||
                 (string.IsNullOrEmpty(rec.Track.NetEaseId) && string.IsNullOrEmpty(rec.Track.KuwoRid) &&
-                 string.IsNullOrEmpty(rec.Track.KugouHash) && string.IsNullOrEmpty(rec.Track.YinyuekuId))) continue;
+                 string.IsNullOrEmpty(rec.Track.KugouHash) && string.IsNullOrEmpty(rec.Track.YinyuekuId) &&
+                 string.IsNullOrEmpty(rec.Track.MiguId))) continue;
             // 同一任务 id 已存在则跳过，避免重复恢复
             if (Items.Any(i => i.Id == rec.Id)) continue;
 
@@ -582,25 +583,11 @@ public sealed class DownloadManager
     /// <summary>音源+曲目唯一标识，用于跨音源去重与兜底命名。</summary>
     private static string SourceKey(SongTrack track) => DownloadHistory.SourceKey(track);
 
-    /// <summary>下载完成（或命中已存在同大小文件跳过）后入库：文件路径加入手动文件列表，
-    /// 曲目由在线类型转为本地类型，并用 TagLib 补全大小/格式/时长/专辑/内嵌封面，供本地页与播放页直接展示。</summary>
+    /// <summary>下载完成（或命中已存在同大小文件跳过）后入库：曲目由在线类型转为本地类型，
+    /// 用 TagLib 补全大小/格式/时长/专辑/内嵌封面，并合并写入本地歌曲库 local-songs.json，
+    /// 供本地页与播放页直接展示。不再写旧的“手动文件”黑名单/清单字段。</summary>
     private void RegisterAsLocal(DownloadItem item)
     {
-        try
-        {
-            var settings = SettingsStore.Load();
-            var manual = settings.手动文件.Split(
-                '|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            manual.Add(item.FilePath);
-            settings.手动文件 = string.Join("|", manual);
-            SettingsStore.Save(settings);
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("下载入库手动文件失败", ex);
-        }
-
         var t = item.Track;
         t.IsLocal = true;
         t.Source = "本地";
@@ -610,6 +597,7 @@ public sealed class DownloadManager
         t.KuwoRid = null;
         t.KugouHash = null;
         t.YinyuekuId = null;
+        t.MiguId = null;
 
         // 用文件标签补全元数据；标题/歌手优先保留在线解析值（通常比“文件名兜底”更干净），仅缺失时才用标签。
         try
@@ -630,6 +618,16 @@ public sealed class DownloadManager
         catch (Exception ex)
         {
             AppLog.Warn("下载入库读取音频标签失败", ex);
+        }
+
+        // 合并进独立本地歌曲库（按路径去重；已存在则刷新元数据），线程安全。
+        try
+        {
+            LocalSongStore.AddTracks(new[] { t }, out _, out _);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("下载入库本地歌曲库失败", ex);
         }
     }
 

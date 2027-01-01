@@ -62,6 +62,7 @@ public static class PlaylistManager
         [JsonPropertyName("kuwoRid")] public string? KuwoRid { get; set; }
         [JsonPropertyName("kugouHash")] public string? KugouHash { get; set; }
         [JsonPropertyName("yinyuekuId")] public string? YinyuekuId { get; set; }
+        [JsonPropertyName("miguId")] public string? MiguId { get; set; }
         [JsonPropertyName("title")] public string Title { get; set; } = "";
         [JsonPropertyName("artist")] public string Artist { get; set; } = "";
         [JsonPropertyName("album")] public string Album { get; set; } = "";
@@ -168,20 +169,30 @@ public static class PlaylistManager
     }
 
     /// <summary>向歌单加入曲目（按音源+标识去重，避免同一首重复入单）。</summary>
-    public static void AddTracks(string playlistId, IEnumerable<SongTrack> tracks)
+    /// <summary>
+    /// 把曲目加入指定歌单（按 TrackKey 歌单内去重）。返回实际新增条数；
+    /// 全部已存在时不写盘、不触发变更事件（调用方据此静默跳过、不弹提示）。
+    /// </summary>
+    public static int AddTracks(string playlistId, IEnumerable<SongTrack> tracks)
     {
         var pl = Get(playlistId);
-        if (pl is null) return;
+        if (pl is null) return 0;
         var existing = pl.Items.Select(TrackKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        int added = 0;
         foreach (var t in tracks)
         {
             var key = TrackKey(t);
             if (string.IsNullOrEmpty(key) || existing.Contains(key)) continue;
             existing.Add(key);
             pl.Items.Add(t);
+            added++;
         }
-        Save();
-        Notify();
+        if (added > 0)
+        {
+            Save();
+            Notify();
+        }
+        return added;
     }
 
     /// <summary>从歌单移除指定曲目（按音源+标识匹配）。</summary>
@@ -216,6 +227,7 @@ public static class PlaylistManager
             "酷我" => "kuwo:" + (t.KuwoRid ?? ""),
             "酷狗" => "kg:" + (t.KugouHash ?? ""),
             "音乐库" => "yk:" + (t.YinyuekuId ?? ""),
+            "咪咕" => "mg:" + (t.MiguId ?? ""),
             _ => "ne:" + (t.NetEaseId ?? ""),
         };
     }
@@ -231,6 +243,7 @@ public static class PlaylistManager
         KuwoRid = t.KuwoRid,
         KugouHash = t.KugouHash,
         YinyuekuId = t.YinyuekuId,
+        MiguId = t.MiguId,
         Title = t.Title,
         Artist = t.Artist,
         Album = t.Album,
@@ -254,6 +267,7 @@ public static class PlaylistManager
             KuwoRid = d.KuwoRid,
             KugouHash = d.KugouHash,
             YinyuekuId = d.YinyuekuId,
+            MiguId = d.MiguId,
             Title = d.Title,
             Artist = d.Artist,
             Album = d.Album,

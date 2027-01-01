@@ -52,6 +52,9 @@ public sealed class SongTrack : INotifyPropertyChanged
     /// <summary>音乐库（yinyueku.cn）复合 id：source#id#sign#lyricId[#picId]，仅“音乐库”音源使用。</summary>
     public string? YinyuekuId { get; set; }
 
+    /// <summary>咪咕音乐复合 id：contentId|copyrightId|档位表|lyricUrl，仅“咪咕”音源使用。</summary>
+    public string? MiguId { get; set; }
+
     /// <summary>歌词反查命中的歌词上下文行（未命中为空，列表不显示）。</summary>
     public string? LyricSnippet { get; set; }
 

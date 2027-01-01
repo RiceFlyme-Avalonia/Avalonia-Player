@@ -307,18 +307,21 @@ public static class SongMenus
             foreach (var pl in PlaylistManager.All)
             {
                 var pid = pl.Id;
-                // 按音源+标识判断当前曲目是否已在该歌单，已存在则在菜单文本上加标识
+                // 按音源+标识判断当前曲目是否已在该歌单，已存在则在菜单文本上加“（已存在）”；
+                // 同一首歌可同时属于多个歌单，其它歌单项仍可正常点击加入。
                 bool exists = track is not null && pl.Items
                     .Select(PlaylistManager.TrackKey)
                     .Contains(PlaylistManager.TrackKey(track));
-                var header = exists ? $"{pl.Name}（已存在）" : pl.Name;
+                var header = exists ? $"添加到{pl.Name}歌单（已存在）" : $"添加到{pl.Name}歌单";
                 root.Items.Add(Item(header, () =>
                 {
-                    if (current() is { } t) add(t, pid);
+                    // 已在该歌单：静默跳过，不调用添加、不弹任何提示（菜单文本已标注“（已存在）”）。
+                    if (current() is not { } t || exists) return;
+                    add(t, pid);
                 }));
             }
             root.Items.Add(new Separator());
-            root.Items.Add(Item("新建歌单…", () =>
+            root.Items.Add(Item("＋ 新建歌单…", () =>
             {
                 if (current() is { } t) _ = AddToNewPlaylistAsync(owner(), t);
             }));

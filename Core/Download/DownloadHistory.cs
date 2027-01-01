@@ -37,6 +37,7 @@ public static class DownloadHistory
         [JsonPropertyName("kuwoRid")] public string? KuwoRid { get; set; }
         [JsonPropertyName("kugouHash")] public string? KugouHash { get; set; }
         [JsonPropertyName("yinyuekuId")] public string? YinyuekuId { get; set; }
+        [JsonPropertyName("miguId")] public string? MiguId { get; set; }
         [JsonPropertyName("title")] public string Title { get; set; } = "";
         [JsonPropertyName("artist")] public string Artist { get; set; } = "";
         [JsonPropertyName("album")] public string Album { get; set; } = "";
@@ -95,6 +96,7 @@ public static class DownloadHistory
         "酷我" => "kuwo:" + (track.KuwoRid ?? ""),
         "酷狗" => "kg:" + (track.KugouHash ?? ""),
         "音乐库" => "yk:" + (track.YinyuekuId ?? ""),
+        "咪咕" => "mg:" + (track.MiguId ?? ""),
         _ => "ne:" + (track.NetEaseId ?? ""),
     };
 
@@ -114,6 +116,7 @@ public static class DownloadHistory
             KuwoRid = item.Track.KuwoRid,
             KugouHash = item.Track.KugouHash,
             YinyuekuId = item.Track.YinyuekuId,
+            MiguId = item.Track.MiguId,
             Title = item.Track.Title,
             Artist = item.Track.Artist,
             Album = item.Track.Album,
@@ -134,6 +137,7 @@ public static class DownloadHistory
         KuwoRid = dto.KuwoRid,
         KugouHash = dto.KugouHash,
         YinyuekuId = dto.YinyuekuId,
+        MiguId = dto.MiguId,
         Title = dto.Title,
         Artist = dto.Artist,
         Album = dto.Album,

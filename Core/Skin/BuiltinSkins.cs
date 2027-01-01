@@ -499,6 +499,99 @@ public static class BuiltinSkins
             [ThemeToken.Danger]          = "#E88A5A",
         }, "solid", "gradient"),
 
+        // ===== 音乐主题移植（参考 MusicFreeThemePacks 的毛玻璃/晚霞/深蓝科技/纯白配色与材质；仅取色值、渐变与玻璃思路，不含其位图、布局与代码）=====
+        // 21. 毛玻璃翠绿：深色亚克力窗口 + 翠绿强调。窗口底色带 alpha 透出磨砂；面板/分组用深色实色 RGB，保证文字对比度兜底按深底判定、白字不被误翻黑。
+        Make("frosted-emerald", "毛玻璃翠绿", new Dictionary<string, string>
+        {
+            [ThemeToken.Accent]          = "#34D399",
+            [ThemeToken.Brand]           = "#34D399",
+            [ThemeToken.WindowBack]      = "#101014B3",
+            [ThemeToken.PanelBack]       = "#1C1C22",
+            [ThemeToken.MenuBack]        = "#1E1E26",
+            [ThemeToken.GroupBack]       = "#23232B",
+            [ThemeToken.HeadBack]        = "#26262F",
+            [ThemeToken.HeadText]        = "#D8D8E2",
+            [ThemeToken.TextPrimary]     = "#F2F2F6",
+            [ThemeToken.TextSecondary]   = "#A7A7B5",
+            [ThemeToken.Border]          = "#35353F",
+            [ThemeToken.Hover]           = "#2E2E38",
+            [ThemeToken.Pressed]         = "#383844",
+            [ThemeToken.SelectionBack]   = "#1E463C",
+            [ThemeToken.ToggleOn]        = "#34D399",
+            [ThemeToken.ToggleOff]       = "#4A4A55",
+            [ThemeToken.Danger]          = "#FF6B6B",
+            [ThemeToken.GlassTint]       = "#101014",
+            [ThemeToken.GlassTintOpacity] = "45",
+        }, "glass"),
+
+        // 22. 晚霞紫粉：深紫→玫紫纵向渐变 + 粉紫强调（参考 sunset-glow）；渐变两端均压深，保证白字可读。
+        Make("sunset-glow", "晚霞紫粉", new Dictionary<string, string>
+        {
+            [ThemeToken.Accent]          = "#F5ABFF",
+            [ThemeToken.Brand]           = "#F5ABFF",
+            [ThemeToken.WindowBack]      = "#55336B",
+            [ThemeToken.WindowBackGradTo] = "#94497A",
+            [ThemeToken.PanelBack]       = "#734D81",
+            [ThemeToken.MenuBack]        = "#6A4677",
+            [ThemeToken.GroupBack]       = "#80558F",
+            [ThemeToken.HeadBack]        = "#6A4677",
+            [ThemeToken.HeadText]        = "#F3E6F8",
+            [ThemeToken.TextPrimary]     = "#FBF3FF",
+            [ThemeToken.TextSecondary]   = "#E4CFEE",
+            [ThemeToken.Border]          = "#9C7BB0",
+            [ThemeToken.Hover]           = "#FFFFFF1A",
+            [ThemeToken.Pressed]         = "#FFFFFF26",
+            [ThemeToken.SelectionBack]   = "#8E52A3",
+            [ThemeToken.ToggleOn]        = "#F5ABFF",
+            [ThemeToken.ToggleOff]       = "#6E5578",
+            [ThemeToken.Danger]          = "#FF9A9A",
+        }, "solid", "gradient"),
+
+        // 23. 深蓝科技：深海蓝纵向渐变 + 荧光黄主强调、科技青标题（参考 blue-technology）；黄色强调按钮文字由适配层自动转黑。
+        Make("blue-tech", "深蓝科技", new Dictionary<string, string>
+        {
+            [ThemeToken.Accent]          = "#FFEE03",
+            [ThemeToken.Brand]           = "#38E1FF",
+            [ThemeToken.WindowBack]      = "#04122E",
+            [ThemeToken.WindowBackGradTo] = "#0A3178",
+            [ThemeToken.PanelBack]       = "#062253",
+            [ThemeToken.MenuBack]        = "#062253",
+            [ThemeToken.GroupBack]       = "#0A2C66",
+            [ThemeToken.HeadBack]        = "#08265A",
+            [ThemeToken.HeadText]        = "#A9C6F2",
+            [ThemeToken.TextPrimary]     = "#EAF2FF",
+            [ThemeToken.TextSecondary]   = "#9DB8DE",
+            [ThemeToken.Border]          = "#274B86",
+            [ThemeToken.Hover]           = "#FFFFFF14",
+            [ThemeToken.Pressed]         = "#FFFFFF1F",
+            [ThemeToken.SelectionBack]   = "#12558C",
+            [ThemeToken.ToggleOn]        = "#FFEE03",
+            [ThemeToken.ToggleOff]       = "#2A4A7E",
+            [ThemeToken.Danger]          = "#FF6B6B",
+        }, "solid", "gradient"),
+
+        // 24. 简约纯白：近白中性灰阶 + 沉稳红强调（参考 light-white，红色较参考值略压深以保证按钮白字对比）。
+        Make("pure-white", "简约纯白", new Dictionary<string, string>
+        {
+            [ThemeToken.Accent]          = "#DC2C39",
+            [ThemeToken.Brand]           = "#C81E2C",
+            [ThemeToken.WindowBack]      = "#FDFDFD",
+            [ThemeToken.PanelBack]       = "#FFFFFF",
+            [ThemeToken.MenuBack]        = "#FFFFFF",
+            [ThemeToken.GroupBack]       = "#F4F4F4",
+            [ThemeToken.HeadBack]        = "#F4F4F4",
+            [ThemeToken.HeadText]        = "#555555",
+            [ThemeToken.TextPrimary]     = "#1A1A1A",
+            [ThemeToken.TextSecondary]   = "#6B6B6B",
+            [ThemeToken.Border]          = "#E2E2E2",
+            [ThemeToken.Hover]           = "#F2F2F2",
+            [ThemeToken.Pressed]         = "#E7E7E7",
+            [ThemeToken.SelectionBack]   = "#FBE3E5",
+            [ThemeToken.ToggleOn]        = "#DC2C39",
+            [ThemeToken.ToggleOff]       = "#D0D0D0",
+            [ThemeToken.Danger]          = "#C62828",
+        }),
+
         // ===== 图案 =====
         // 17. 波点（浅色底 + 浅蓝点阵，俏皮清爽）
         Make("polka-dot", "波点", new Dictionary<string, string>

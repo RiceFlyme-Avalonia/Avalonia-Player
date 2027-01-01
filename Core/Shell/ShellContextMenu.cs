@@ -21,9 +21,9 @@ namespace Player.Core.Shell;
 /// 旧版 SubCommands + 全局 CommandStore 方案（命令仓库官方仅示范注册在 HKLM，
 /// HKCU 命令可能不被 Explorer 解析，表现为有箭头但子菜单为空）已废弃，仅保留清理。
 /// </para>
-/// 说明：这是 Windows 经典菜单；Win11 新菜单需点“显示更多选项”（Shift+F10），
-/// 或在设置中开启“经典完整菜单”（双 CLSID）。原生 Win11 顶层菜单需 COM
-/// IExplorerCommand + 稀疏包身份，当前绿色单文件方案不引入 COM 注册。
+/// 说明：这是传统注册表级联菜单；Win10 直接显示，Win11 收在“显示更多选项”（Shift+F10）。
+/// 旧版“全局经典完整菜单（屏蔽 CLSID）”开关已移除，启动时会清理其 CLSID 屏蔽项。
+/// 原生 Win11 顶层新菜单需 COM IExplorerCommand + 稀疏包身份，当前绿色单文件方案不引入 COM 注册。
 /// </summary>
 public static class ShellContextMenu
 {
@@ -129,7 +129,7 @@ public static class ShellContextMenu
                     {
                         if (hidden.Contains(pl.Id)) continue;
                         string suffix = "Pl" + SanitizeId(pl.Id);
-                        items.Add((suffix, pl.Name,
+                        items.Add((suffix, $"添加到{pl.Name}歌单",
                             $"\"{exe}\" --add-playlist \"{pl.Id}\" \"%1\""));
                     }
                 }
@@ -169,7 +169,7 @@ public static class ShellContextMenu
                     // 子命令容器整棵重建，保证已删歌单/旧顺序不残留。
                     try { key.DeleteSubKeyTree(SubShellKey, false); } catch { }
 
-                    key.SetValue("MUIVerb", topName);
+                    key.SetValue("MUIVerb", topName.Replace("&", "&&"));
                     key.SetValue("Icon", $"\"{exe}\",0");
                     // 与系统级联父键一致：多选时把全部选中文件作为一组参数传给同一个进程。
                     key.SetValue("MultiSelectModel", "Player");
@@ -188,8 +188,10 @@ public static class ShellContextMenu
                         using var cmd = shell.CreateSubKey(cmdName, writable: true);
                         if (cmd is null) continue;
 
-                        cmd.SetValue("MUIVerb", it.Display);
-                        cmd.SetValue("", it.Display);
+                        // 菜单文本里的 & 会被资源管理器当作助记符，统一转义为 &&。
+                        string menuText = it.Display.Replace("&", "&&");
+                        cmd.SetValue("MUIVerb", menuText);
+                        cmd.SetValue("", menuText);
                         cmd.SetValue("MultiSelectModel", "Player");
                         try { cmd.SetValue("Icon", $"\"{exe}\",0"); } catch { }
 

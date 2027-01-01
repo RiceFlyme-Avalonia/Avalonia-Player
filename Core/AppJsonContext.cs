@@ -3,6 +3,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Player.Core.Download;
+using Player.Core.Local;
 using Player.Core.Player;
 using Player.Core.Playlist;
 
@@ -19,6 +20,7 @@ namespace Player.Core;
 [JsonSerializable(typeof(List<DownloadHistory.RecordDto>))]  // 下载历史：downloads.json
 [JsonSerializable(typeof(PlaybackStateStore.StateDto))]      // 播放状态：playback-state.json
 [JsonSerializable(typeof(List<PlaylistManager.PlaylistDto>))]  // 我的歌单：playlists.json
+[JsonSerializable(typeof(List<LocalSongStore.LocalSongRecord>))] // 本地歌曲库：local-songs.json
 [JsonSerializable(typeof(FailedTrackFile))]                    // 失败曲目指纹：failed-tracks.json
 internal partial class AppJsonContext : JsonSerializerContext
 {

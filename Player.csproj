@@ -9,7 +9,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>Player</RootNamespace>
     <AssemblyName>Player</AssemblyName>
-    <Version>1.0.15</Version>
+    <Version>1.2.0</Version>
     <Product>媒体播放器</Product>
     <Description>Avalonia + FFmpeg 媒体播放器：在线搜索 / 本地歌曲 / 播放页三模式，支持 ape/flac/mp3 等常见格式。</Description>
     <!-- 应用清单：声明 supportedOS 等兼容设置 -->

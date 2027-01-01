@@ -250,7 +250,8 @@ public sealed class VlcPlayer
         => a.Source == b.Source
            && a.NetEaseId == b.NetEaseId
            && a.KuwoRid == b.KuwoRid
-           && a.KugouHash == b.KugouHash;
+           && a.KugouHash == b.KugouHash
+           && a.MiguId == b.MiguId;
 
     /// <summary>追加歌曲到队列。</summary>
     public void Enqueue(SongTrack track)
@@ -612,6 +613,11 @@ public sealed class VlcPlayer
                     // 音乐库为聚合源，歌词/封面凭复合 id 自取；不做网易同名匹配，避免错版本封面与歌词
                     _ = LoadLyricsAsync(track);
                 }
+                else if (track.Source == "咪咕" && !string.IsNullOrEmpty(track.MiguId))
+                {
+                    // 咪咕为独立音源，歌词/封面凭复合 id 自取；不做网易同名匹配，避免错版本封面与歌词
+                    _ = LoadLyricsAsync(track);
+                }
                 else if (!string.IsNullOrEmpty(track.NetEaseId))
                 {
                     _ = LoadLyricsAsync(track);
@@ -781,6 +787,7 @@ public sealed class VlcPlayer
             "酷我" => "kuwo:" + (track.KuwoRid ?? ""),
             "酷狗" => "kg:" + (track.KugouHash ?? ""),
             "音乐库" => "yk:" + (track.YinyuekuId ?? ""),
+            "咪咕" => "mg:" + (track.MiguId ?? ""),
             _ => "ne:" + (track.NetEaseId ?? ""),
         };
         foreach (char c in Path.GetInvalidFileNameChars()) key = key.Replace(c, '_');
@@ -1053,6 +1060,11 @@ public sealed class VlcPlayer
         {
             // 音乐库聚合源：凭复合 id 取标准 LRC（含译文）
             (lines, original) = await YinyuekuClient.GetLyricWithRawAsync(track.YinyuekuId).ConfigureAwait(false);
+        }
+        else if (track.Source == "咪咕" && !string.IsNullOrEmpty(track.MiguId))
+        {
+            // 咪咕独立音源：凭复合 id 内 lyricUrl 取标准 LRC
+            (lines, original) = await MiguClient.GetLyricWithRawAsync(track.MiguId).ConfigureAwait(false);
         }
         else if (!string.IsNullOrEmpty(track.NetEaseId))
         {

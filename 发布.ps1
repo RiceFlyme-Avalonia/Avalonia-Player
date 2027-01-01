@@ -486,9 +486,9 @@ if ($Compress) {
     #    缓存都必须加入排除清单，否则每次发布会把用户已保存的清单与缓存一并清空。
     if ($srcDir -ne $TargetDir) {
         $stateFiles = @(
-            'settings.json', 'playback-state.json', 'local-dirs.json', 'downloads.json',
+            'settings.json', 'playback-state.json', 'local-dirs.json', 'local-songs.json', 'downloads.json',
             'videos.json', 'playlists.json', 'search-history.json', 'failed-tracks.json',
-            'lyric-offsets.json', 'player.log'
+            'lyric-offsets.json', 'player.log', '*.bak*'
         )
         $targetCache = Join-Path $TargetDir 'config\cache'
         $targetImages = Join-Path $TargetDir 'config\images'
@@ -496,7 +496,8 @@ if ($Compress) {
         $backupDir = Join-Path $TargetDir 'backup'
         Backup-CurrentExe
         Write-Step "转移 $PublishDir -> $TargetDir（保留用户状态/歌词偏移、歌词与封面归档、音频缓存及备份，不同步字体缓存）"
-        & C:\Windows\System32\robocopy.exe "$PublishDir" "$TargetDir" /MIR /XF $stateFiles /XD "$fontsDir" "$targetCache" "$targetImages" "$targetLyrics" "$backupDir" /NFL /NDL /NJH /NJS | Out-Null
+        # /R:1 /W:1：目标 exe 被占用时只重试 1 次、等待 1 秒即失败，避免默认百万次重试无限挂起。
+        & C:\Windows\System32\robocopy.exe "$PublishDir" "$TargetDir" /MIR /XF $stateFiles /XD "$fontsDir" "$targetCache" "$targetImages" "$targetLyrics" "$backupDir" /R:1 /W:1 /NFL /NDL /NJH /NJS | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "robocopy 失败，退出码 $LASTEXITCODE" }
         # /XD 不同步该目录，目标上一轮残留的旧字体缓存需显式清理
         $targetFonts = Join-Path $TargetDir 'config\fonts'
