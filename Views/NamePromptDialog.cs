@@ -25,7 +25,7 @@ public sealed class NamePromptDialog : Window
         Height = 200;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = ThemePalette.GetBrush(ThemeToken.WindowBack);
+        DialogGlass.Apply(this);
         FontFamily = new FontFamily("Microsoft YaHei");
 
         var head = new TextBlock

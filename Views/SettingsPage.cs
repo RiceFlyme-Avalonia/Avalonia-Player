@@ -35,7 +35,6 @@ public sealed class SettingsPage : UserControl
 
     // 下载设置
     private readonly ComboBox _namingBox = new();
-    private readonly ComboBox _dlQualityBox = new();
     private readonly TextBlock _dlDirLabel = new();
     private string _dlDir = "";
 
@@ -212,9 +211,6 @@ public sealed class SettingsPage : UserControl
         _namingBox.SelectedItem = PlayerSettings.KnownDownloadNaming.Contains(_settings.下载命名)
             ? _settings.下载命名 : PlayerSettings.KnownDownloadNaming[0];
         _namingBox.Height = 30;
-        _dlQualityBox.ItemsSource = PlayerSettings.KnownQualities;
-        _dlQualityBox.SelectedItem = AudioQuality.Normalize(_settings.下载音质);
-        _dlQualityBox.Height = 30;
 
         _dlDirLabel.Text = DescribeDownloadDir(_dlDir);
         _dlDirLabel.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
@@ -229,7 +225,6 @@ public sealed class SettingsPage : UserControl
 
         var dlPanel = new StackPanel { Spacing = 10 };
         dlPanel.Children.Add(MakeRow("歌曲命名", _namingBox));
-        dlPanel.Children.Add(MakeRow("下载音质", _dlQualityBox));
         dlPanel.Children.Add(MakeRow("下载位置", _dlDirLabel));
         var dlBtns = new StackPanel
         {
@@ -534,7 +529,6 @@ public sealed class SettingsPage : UserControl
         _settings.自动进播放页 = YesNo(_autoPageBox.IsChecked);
         _settings.音量 = ((int)_volumeSlider.Value).ToString();
         _settings.下载命名 = _namingBox.SelectedItem?.ToString() ?? PlayerSettings.KnownDownloadNaming[0];
-        _settings.下载音质 = AudioQuality.Normalize(_dlQualityBox.SelectedItem?.ToString());
         _settings.播放音质 = AudioQuality.Normalize(_playQualityBox.SelectedItem?.ToString());
         _settings.下载位置 = _dlDir;
         _settings.开机自启动 = YesNo(_autoStartBox.IsChecked);
@@ -630,7 +624,6 @@ public sealed class SettingsPage : UserControl
         _shellMenuBox.IsChecked = _settings.资源管理器菜单 != "否";
         _shellEditBtn.IsEnabled = _shellMenuBox.IsChecked == true;
         _namingBox.SelectedItem = _settings.下载命名;
-        _dlQualityBox.SelectedItem = AudioQuality.Normalize(_settings.下载音质);
         _dlDirLabel.Text = DescribeDownloadDir(_dlDir);
         _lyricShowBox.IsChecked = _settings.歌词显示 == "是";
         _lyricFontBox.SelectedItem = _settings.歌词字体;

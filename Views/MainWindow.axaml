@@ -117,7 +117,7 @@
                  Foreground="{DynamicResource Skin.TextSecondary}" Margin="16,0,10,0" />
 
       <TextBlock x:Name="VerLabel" Grid.Column="7" VerticalAlignment="Center" FontSize="11" FontWeight="Bold"
-                 Foreground="{DynamicResource Skin.TextPrimary}" Text="v1.2.1" />
+                 Foreground="{DynamicResource Skin.TextPrimary}" Text="v1.3.0" />
     </Grid>
 
   </Grid>

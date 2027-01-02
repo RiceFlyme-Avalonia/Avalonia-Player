@@ -25,7 +25,7 @@ public static class SongMenus
         Action<SongTrack> play,
         Action<SongTrack> playNext,
         Action playAll,
-        Func<SongTrack, Task> download,
+        Func<SongTrack, string, Task> download,
         Action<SongTrack> openLocation,
         Action<string> search,
         Func<Window?>? owner = null,
@@ -37,16 +37,11 @@ public static class SongMenus
         menu.Items.Add(Item("下一首播放", () => With(current, playNext), IconFont.Next));
         menu.Items.Add(Item("播放全部", playAll, IconFont.RepeatAll));
 
-        // 本地/在线二选一：菜单打开时按当前项类型切换标题与图标，点击时再分流
-        var fileItem = Item("");
-        fileItem.Click += (_, _) =>
-        {
-            var t = current();
-            if (t is null) return;
-            if (t.IsLocal || File.Exists(t.FilePath)) openLocation(t);
-            else _ = download(t);
-        };
-        menu.Items.Add(fileItem);
+        // 本地项显示“打开文件所在位置”；在线项显示“下载▸普通/高品质/无损”，二者互斥
+        var openItem = Item("打开文件所在位置", () => With(current, openLocation), IconFont.Folder);
+        var downloadRoot = BuildDownloadSubmenu(current, download);
+        menu.Items.Add(openItem);
+        menu.Items.Add(downloadRoot);
 
         if (addToPlaylist is not null && owner is not null)
             menu.Items.Add(BuildAddToPlaylistSubmenu(current, owner, addToPlaylist));
@@ -57,8 +52,8 @@ public static class SongMenus
         {
             var t = current();
             bool local = t is { IsLocal: true } || (t is not null && File.Exists(t.FilePath));
-            fileItem.Header = local ? "打开文件所在位置" : "下载";
-            fileItem.Icon = local ? Glyph(IconFont.Folder) : Glyph(IconFont.Download);
+            openItem.IsVisible = local;
+            downloadRoot.IsVisible = !local;
         };
 
         return menu;
@@ -203,7 +198,7 @@ public static class SongMenus
         Action<SongTrack> playNext,
         Action<SongTrack> remove,
         Action<SongTrack> openLocation,
-        Func<SongTrack, Task> download,
+        Func<SongTrack, string, Task> download,
         Action<string> search,
         Action clear,
         Func<Window?>? owner = null,
@@ -217,16 +212,11 @@ public static class SongMenus
         menu.Items.Add(Item("下一首播放", () => With(current, playNext), IconFont.Next));
         menu.Items.Add(Item("删除", () => With(current, remove), IconFont.Delete));
 
-        // 本地/在线二选一：菜单打开时按当前项类型切换标题与图标，点击时再分流
-        var fileItem = Item("");
-        fileItem.Click += (_, _) =>
-        {
-            var t = current();
-            if (t is null) return;
-            if (t.IsLocal) openLocation(t);
-            else _ = download(t);
-        };
-        menu.Items.Add(fileItem);
+        // 本地项显示“打开文件所在位置”；在线项显示“下载▸普通/高品质/无损”，二者互斥
+        var openItem = Item("打开文件所在位置", () => With(current, openLocation), IconFont.Folder);
+        var downloadRoot = BuildDownloadSubmenu(current, download);
+        menu.Items.Add(openItem);
+        menu.Items.Add(downloadRoot);
         if (addToPlaylist is not null && owner is not null)
             menu.Items.Add(BuildAddToPlaylistSubmenu(current, owner, addToPlaylist));
         menu.Items.Add(new Separator());
@@ -242,17 +232,44 @@ public static class SongMenus
         }
         menu.Items.Add(Item("清空列表", clear, IconFont.Clear));
 
-        // 打开时根据当前项是本地还是在线，更新文件项标题与图标；并按是否存在备份队列显隐恢复项
+        // 打开时根据当前项是本地还是在线切换“打开位置/下载子菜单”；并按是否存在备份队列显隐恢复项
         menu.Opening += (_, _) =>
         {
             var t = current();
             bool local = t is { IsLocal: true };
-            fileItem.Header = local ? "打开文件所在位置" : "下载";
-            fileItem.Icon = local ? Glyph(IconFont.Folder) : Glyph(IconFont.Download);
+            openItem.IsVisible = local;
+            downloadRoot.IsVisible = !local;
             if (restoreItem is not null) restoreItem.IsVisible = hasPrevious?.Invoke() == true;
         };
 
         return menu;
+    }
+
+    /// <summary>
+    /// 构建“下载”父菜单：普通 / 高品质 / 无损 三个子项，点击按所选音质交给下载管理器；
+    /// 无损等高档音源不可用时由下载链路自动逐级降级（无损→高品质→普通）。
+    /// </summary>
+    private static MenuItem BuildDownloadSubmenu(
+        Func<SongTrack?> current, Func<SongTrack, string, Task> download)
+    {
+        var root = Item("下载", null, IconFont.Download);
+        // 菜单展示名按用户口径用“普通”，实际档位常量仍为 AudioQuality.Standard（标准MP3）
+        (string Label, string Quality)[] tiers =
+        {
+            ("普通", AudioQuality.Standard),
+            ("高品质", AudioQuality.High),
+            ("无损", AudioQuality.Lossless),
+        };
+        foreach (var (label, quality) in tiers)
+        {
+            var tierItem = Item(label);
+            tierItem.Click += (_, _) =>
+            {
+                if (current() is { } t) _ = download(t, quality);
+            };
+            root.Items.Add(tierItem);
+        }
+        return root;
     }
 
     /// <summary>

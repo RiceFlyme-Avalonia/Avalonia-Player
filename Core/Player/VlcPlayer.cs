@@ -154,7 +154,17 @@ public sealed class VlcPlayer
         {
             LevelChanged?.Invoke(CurrentLevel);
             if (_decoder is null) return;
-            PositionChanged?.Invoke(CurrentPos, TotalLen);
+
+            var total = TotalLen;
+
+            // 搜索接口不返回时长的音源（咪咕/音乐库等），起播解析出总时长后回填当前曲目；
+            // 仅补“未知（Zero）”，不覆盖搜索阶段已有的准确时长。Duration 变更会通知列表刷新。
+            // 此处位于线程池定时器，仅改单个属性（不碰 ObservableCollection），Avalonia 绑定会自动封送到 UI 线程。
+            var current = Current;
+            if (total > TimeSpan.Zero && current is not null && current.Duration <= TimeSpan.Zero)
+                current.Duration = total;
+
+            PositionChanged?.Invoke(CurrentPos, total);
         }
         catch { }
     }

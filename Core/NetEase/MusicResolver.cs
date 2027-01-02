@@ -17,8 +17,13 @@ public static class MusicResolver
     public static async Task<string?> ResolveAsync(SongTrack track, string? quality = null)
         => (await ResolveCandidatesAsync(track, quality).ConfigureAwait(false)).FirstOrDefault()?.Url;
 
-    /// <summary>解析并返回全部有效候选（已通过音频内容探测），按格式优先级与体积排序。</summary>
-    public static async Task<List<ResolvedSource>> ResolveCandidatesAsync(SongTrack track, string? quality = null)
+    /// <summary>
+    /// 解析并返回全部有效候选（已通过音频内容探测），按格式优先级与体积排序。
+    /// <paramref name="qualityOrder"/> 为 true（下载子菜单）时按请求音质档位偏好排序首选格式；
+    /// 默认 false（播放）沿用“无损&gt;m4a&gt;mp3、同格式体积大者优先”的全局最优顺序。
+    /// </summary>
+    public static async Task<List<ResolvedSource>> ResolveCandidatesAsync(
+        SongTrack track, string? quality = null, bool qualityOrder = false)
     {
         var list = new List<ResolvedSource>();
 
@@ -78,12 +83,32 @@ public static class MusicResolver
             result.Add(c);
         }
 
+        string sortQuality = AudioQuality.Normalize(quality);
         result.Sort((a, b) =>
         {
-            int rank = FormatRank(b.Format).CompareTo(FormatRank(a.Format));
+            int rank = (qualityOrder
+                ? QualityRankFor(b.Format, sortQuality).CompareTo(QualityRankFor(a.Format, sortQuality))
+                : FormatRank(b.Format).CompareTo(FormatRank(a.Format)));
             if (rank != 0) return rank;
             return (b.SizeBytes ?? 0).CompareTo(a.SizeBytes ?? 0);
         });
+
+        // 用最优候选的真实格式/体积回写曲目：播放/下载解析后列表即时校正（如第三方源实际为 flac）。
+        // 格式仅在不降低音质优先级时更新，避免低码率 mp3 覆盖官方元数据标出的无损 flac；
+        // 格式与体积成对更新，防止“flac 格式 + mp3 体积”错配；体积未知（null）时不覆盖已有值。
+        if (result.Count > 0)
+        {
+            var best = result[0];
+            int newRank = FormatRank(best.Format);
+            int currentRank = FormatRank(track.Format);
+            if (newRank >= currentRank && !string.IsNullOrWhiteSpace(best.Format))
+            {
+                track.Format = best.Format;
+                if (best.SizeBytes is long bestSize && bestSize > 0)
+                    track.SizeBytes = bestSize;
+            }
+        }
+
         return result;
     }
 
@@ -95,6 +120,22 @@ public static class MusicResolver
             "m4a" or "aac" or "mp4" => 2,
             _ => 1,
         };
+
+    /// <summary>
+    /// 下载按音质档位选择首选格式的打分（仅决定候选顺序，不删除候选，失败仍可轮换）：
+    /// 无损优先 flac；高品质优先 m4a/aac（高码率有损），flac/mp3 次之（同分时体积大者优先）；
+    /// 普通优先 mp3（标准档、兼容好、体积小），m4a/aac 次之，flac 最后（无 mp3 时仍兜底）。
+    /// </summary>
+    public static int QualityRankFor(string? format, string? quality)
+    {
+        string f = NormalizeFormat(format);
+        return AudioQuality.Normalize(quality) switch
+        {
+            AudioQuality.Lossless => f == "flac" ? 3 : (f is "m4a" or "aac" or "mp4" ? 2 : 1),
+            AudioQuality.High => f is "m4a" or "aac" or "mp4" ? 3 : (f is "flac" or "mp3" ? 2 : 1),
+            _ => f == "mp3" ? 3 : (f is "m4a" or "aac" or "mp4" ? 2 : (f == "flac" ? 1 : 0)),
+        };
+    }
 
     /// <summary>从 URL 路径推断扩展名（忽略查询串），默认 mp3。</summary>
     public static string GuessExt(string? url)

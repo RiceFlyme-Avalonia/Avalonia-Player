@@ -37,7 +37,7 @@ public sealed class VideoScanDialog : Window
         Height = 460;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = ThemePalette.GetBrush(ThemeToken.WindowBack);
+        DialogGlass.Apply(this);
         FontFamily = new FontFamily("Microsoft YaHei");
 
         foreach (var d in settings.视频目录.Split(

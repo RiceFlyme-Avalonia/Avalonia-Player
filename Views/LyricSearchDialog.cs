@@ -35,7 +35,7 @@ public sealed class LyricSearchDialog : Window
         Height = 440;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = ThemePalette.GetBrush(ThemeToken.WindowBack);
+        DialogGlass.Apply(this);
         FontFamily = new FontFamily("Microsoft YaHei");
 
         _keywordBox = new TextBox

@@ -79,9 +79,11 @@ public sealed class DownloadManager
     // ---------- 启动下载 ----------
 
     /// <summary>
-    /// 添加并开始下载一首歌曲。同一首歌（按网易云 id）已有任务时直接返回原任务，避免重复。
+    /// 添加并开始下载一首歌曲。同一首歌（按音源 id）已有任务时直接返回原任务，避免重复。
+    /// <paramref name="quality"/> 为右键下载子菜单选择的音质；为空时回退设置项“下载音质”（兼容旧入口）。
+    /// 高档音源不可用时按 无损→高品质→普通 逐级降级解析与下载。
     /// </summary>
-    public async Task<DownloadItem?> StartAsync(SongTrack track)
+    public async Task<DownloadItem?> StartAsync(SongTrack track, string? quality = null)
     {
         if (string.IsNullOrEmpty(SourceKey(track))) return null;
 
@@ -94,9 +96,26 @@ public sealed class DownloadManager
 
         var settings = SettingsStore.Load();
 
-        // 1. 按所选下载音质解析全部候选直链（已做内容校验，不复用播放缓存的低音质直链）
-        var candidates = await MusicResolver
-            .ResolveCandidatesAsync(track, settings.下载音质).ConfigureAwait(false);
+        // 下载音质：子菜单显式选择优先；未指定时回退旧设置项，再回退普通 MP3
+        string requestedQuality = AudioQuality.Normalize(
+            string.IsNullOrWhiteSpace(quality) ? settings.下载音质 : quality);
+        string[] qualityChain = BuildQualityChain(requestedQuality);
+
+        // 1. 按降级链逐档解析候选直链（已做内容校验，不复用播放缓存）；
+        //    某一档无有效候选时自动尝试下一档（无损→高→普通），取首个有候选的档位。
+        List<ResolvedSource> candidates = new();
+        int qualityIndex = 0;
+        for (int qi = 0; qi < qualityChain.Length; qi++)
+        {
+            var tierCandidates = await MusicResolver
+                .ResolveCandidatesAsync(track, qualityChain[qi], qualityOrder: true).ConfigureAwait(false);
+            if (tierCandidates.Count > 0)
+            {
+                candidates = tierCandidates;
+                qualityIndex = qi;
+                break;
+            }
+        }
         if (candidates.Count == 0) return null;
         var first = candidates[0];
         track.PlayUrl = first.Url;
@@ -149,7 +168,12 @@ public sealed class DownloadManager
             n++;
         }
 
-        var item = new DownloadItem(track, Path.GetFileName(file), file);
+        var item = new DownloadItem(track, Path.GetFileName(file), file)
+        {
+            RequestedQuality = requestedQuality,
+            QualityChain = qualityChain,
+            QualityIndex = qualityIndex,
+        };
         lock (_controlLock)
         {
             _controls[item.Id] = new TaskControl();
@@ -269,11 +293,20 @@ public sealed class DownloadManager
         item.ReceivedBytes = 0;
         item.TotalBytes = 0;
         item.ErrorMessage = null;
-        // 重试时丢弃旧候选，重新解析最新音源（旧直链可能已失效）
+        // 重试时丢弃旧候选，从用户最初选择的音质档重新解析（旧直链可能已失效）
+        item.QualityIndex = 0;
         lock (_controlLock) _candidates.Remove(item.Id);
         ReplaceControl(item);
         _ = Task.Run(() => RunDownloadAsync(item));
     }
+
+    /// <summary>下载音质降级链：无损无效→高品质→普通；高品质无效→普通；普通仅自身。</summary>
+    private static string[] BuildQualityChain(string quality) => AudioQuality.Normalize(quality) switch
+    {
+        AudioQuality.Lossless => new[] { AudioQuality.Lossless, AudioQuality.High, AudioQuality.Standard },
+        AudioQuality.High => new[] { AudioQuality.High, AudioQuality.Standard },
+        _ => new[] { AudioQuality.Standard },
+    };
 
     /// <summary>移除所有非活动（已完成/失败/取消）任务项；活动任务保留。</summary>
     public void ClearFinished()
@@ -365,81 +398,123 @@ public sealed class DownloadManager
         if (ctl is null) return;
         var token = ctl.Cts.Token;
 
-        // 候选列表：优先启动时解析结果；继续/重试/恢复场景重新解析
-        List<ResolvedSource> candidates;
-        lock (_controlLock)
-        {
-            if (!_candidates.TryGetValue(item.Id, out var cached) || cached.Count == 0)
-                cached = null;
-            candidates = cached ?? new List<ResolvedSource>();
-        }
-        if (candidates.Count == 0)
-        {
-            string dlQuality = SettingsStore.Load().下载音质;
-            candidates = await MusicResolver
-                .ResolveCandidatesAsync(item.Track, dlQuality).ConfigureAwait(false);
-        }
-        if (candidates.Count == 0 && !string.IsNullOrWhiteSpace(item.Track.PlayUrl))
-            candidates.Add(new ResolvedSource(item.Track.PlayUrl, InferExtension(item.Track.PlayUrl), null));
-        if (candidates.Count == 0)
-        {
-            MarkFailed(item, "无法获取下载地址");
-            return;
-        }
+        // 音质降级链：启动时按用户选择生成；继续/重试/恢复的旧任务缺省时回退设置项/普通档
+        string[] chain = item.QualityChain is { Length: > 0 }
+            ? item.QualityChain
+            : BuildQualityChain(SettingsStore.Load().下载音质);
+        int startQi = Math.Clamp(item.QualityIndex, 0, chain.Length - 1);
 
         bool switched = false;
-        for (int ci = 0; ci < candidates.Count; ci++)
+
+        // 外层：音质档位逐级降级（无损→高品质→普通）。某档候选全部失败或落盘无效时，
+        // 删除半成品并按更低音质档重新解析；任一档下载成功即结束。
+        for (int qi = startQi; qi < chain.Length; qi++)
         {
-            if (token.IsCancellationRequested) break;
-            var cand = candidates[ci];
-            item.Track.PlayUrl = cand.Url;
+            item.QualityIndex = qi;
 
-            try
+            // 首选档优先用启动时缓存；切换到更低档或缓存缺失（重试/恢复）时按该档重新解析
+            List<ResolvedSource> candidates = new();
+            bool useCache = qi == startQi;
+            lock (_controlLock)
             {
-                // 切换到下一候选：旧半成品来自另一来源，删除后从头下载
-                if (switched) TryDelete(item.FilePath);
-
-                bool completed = await DownloadOnceAsync(item, cand.Url, token, resume: !switched)
-                    .ConfigureAwait(false);
-                if (!completed) return; // 暂停/取消已在内部收尾
-
-                // 落盘内容校验：网页/JSON/XML 错误体删除并换下一候选（防止“mp3 实为网页”）
-                string? kind = AudioSniffer.DetectFile(item.FilePath);
-                if (kind == "text")
-                {
-                    TryDelete(item.FilePath);
-                    switched = true;
-                    continue;
-                }
-
-                // 长度完整性：声明总大小已知但实际偏小，视为残缺，换候选重下
-                var fi = new FileInfo(item.FilePath);
-                if (item.TotalBytes > 0 && fi.Length < item.TotalBytes)
-                {
-                    TryDelete(item.FilePath);
-                    switched = true;
-                    continue;
-                }
-
-                // 真实格式与文件名扩展名不一致时对齐（如 .mp3 实际是 m4a/flac）
-                if (kind is not null && kind != "text") AlignExtension(item, kind);
-
-                item.SpeedBytesPerSec = 0;
-                if (item.TotalBytes > 0) item.ReceivedBytes = item.TotalBytes;
-                item.Status = DownloadStatus.Completed;
-                item.FinishedAt = DateTime.UtcNow;
-                lock (_controlLock)
-                {
-                    _controls.Remove(item.Id);
-                    _candidates.Remove(item.Id);
-                }
-                RegisterAsLocal(item);
-                Changed?.Invoke();
-                return;
+                if (useCache && _candidates.TryGetValue(item.Id, out var cached) && cached.Count > 0)
+                    candidates = cached;
             }
-            catch (OperationCanceledException)
+            if (candidates.Count == 0)
             {
-                // 暂停意图 → 保留半成品；否则按取消删除
+                candidates = await MusicResolver
+                    .ResolveCandidatesAsync(item.Track, chain[qi], qualityOrder: true).ConfigureAwait(false);
+                lock (_controlLock) _candidates[item.Id] = candidates;
+            }
+            // 仅首选档在完全无候选时用歌曲自带 PlayUrl 兜底（旧任务/历史恢复）
+            if (candidates.Count == 0 && qi == startQi && !string.IsNullOrWhiteSpace(item.Track.PlayUrl))
+                candidates.Add(new ResolvedSource(item.Track.PlayUrl, InferExtension(item.Track.PlayUrl), null));
+            if (candidates.Count == 0) continue; // 当前音质档无可用地址，尝试更低档
+
+            // 进入更低音质档：旧半成品来自另一档位/来源，删除后从头下载
+            if (qi > startQi)
+            {
+                TryDelete(item.FilePath);
+                switched = false;
+            }
+
+            for (int ci = 0; ci < candidates.Count; ci++)
+            {
+                if (token.IsCancellationRequested) break;
+                var cand = candidates[ci];
+                item.Track.PlayUrl = cand.Url;
+
+                try
+                {
+                    // 切换到下一候选：旧半成品来自另一来源，删除后从头下载
+                    if (switched) TryDelete(item.FilePath);
+
+                    bool completed = await DownloadOnceAsync(item, cand.Url, token, resume: !switched)
+                        .ConfigureAwait(false);
+                    if (!completed) return; // 暂停/取消已在内部收尾
+
+                    // 落盘内容校验：网页/JSON/XML 错误体删除并换下一候选（防止“mp3 实为网页”）
+                    string? kind = AudioSniffer.DetectFile(item.FilePath);
+                    if (kind == "text")
+                    {
+                        TryDelete(item.FilePath);
+                        switched = true;
+                        continue;
+                    }
+
+                    // 长度完整性：声明总大小已知但实际偏小，视为残缺，换候选重下
+                    var fi = new FileInfo(item.FilePath);
+                    if (item.TotalBytes > 0 && fi.Length < item.TotalBytes)
+                    {
+                        TryDelete(item.FilePath);
+                        switched = true;
+                        continue;
+                    }
+
+                    // 真实格式与文件名扩展名不一致时对齐（如 .mp3 实际是 m4a/flac）
+                    if (kind is not null && kind != "text") AlignExtension(item, kind);
+
+                    item.SpeedBytesPerSec = 0;
+                    if (item.TotalBytes > 0) item.ReceivedBytes = item.TotalBytes;
+                    item.Status = DownloadStatus.Completed;
+                    item.FinishedAt = DateTime.UtcNow;
+                    lock (_controlLock)
+                    {
+                        _controls.Remove(item.Id);
+                        _candidates.Remove(item.Id);
+                    }
+                    RegisterAsLocal(item);
+                    Changed?.Invoke();
+                    return;
+                }
+                catch (OperationCanceledException)
+                {
+                    // 暂停意图 → 保留半成品；否则按取消删除
+                    if (ctl.PauseIntent)
+                    {
+                        item.SpeedBytesPerSec = 0;
+                        item.Status = DownloadStatus.Paused;
+                        Changed?.Invoke();
+                    }
+                    else
+                    {
+                        FinalizeCanceled(item);
+                    }
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Warn($"下载异常（音质 {chain[qi]}，候选 {ci + 1}/{candidates.Count}）：{item.Title} — {ex.Message}");
+                    switched = true;
+                    TryDelete(item.FilePath);
+                    // 最后一个候选异常：结束本档内层循环，由外层尝试更低音质档
+                    if (ci >= candidates.Count - 1) break;
+                }
+            }
+
+            // 候选间隙收到取消：按暂停/取消收尾并退出，不再尝试更低档
+            if (token.IsCancellationRequested)
+            {
                 if (ctl.PauseIntent)
                 {
                     item.SpeedBytesPerSec = 0;
@@ -452,22 +527,14 @@ public sealed class DownloadManager
                 }
                 return;
             }
-            catch (Exception ex)
-            {
-                AppLog.Warn($"下载异常（候选 {ci + 1}/{candidates.Count}）：{item.Title} — {ex.Message}");
-                switched = true;
-                TryDelete(item.FilePath);
-                if (ci >= candidates.Count - 1)
-                {
-                    MarkFailed(item, ex.Message);
-                    return;
-                }
-            }
+
+            // 当前音质档所有候选均未成功：删除半成品后进入下一更低档
+            TryDelete(item.FilePath);
         }
 
-        // 所有候选均未成功（取消已在 catch 处理，此处兜底标记失败）
+        // 所有音质档/候选均未成功（取消已在 catch 处理，此处兜底标记失败）
         if (item.Status is not (DownloadStatus.Completed or DownloadStatus.Paused or DownloadStatus.Canceled))
-            MarkFailed(item, "所有音源下载均失败，或返回的不是有效音频文件");
+            MarkFailed(item, "所有音质/音源下载均失败，或返回的不是有效音频文件");
     }
 
     /// <summary>

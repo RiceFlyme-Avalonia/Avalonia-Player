@@ -97,6 +97,15 @@ public sealed class DownloadItem : INotifyPropertyChanged
         }
     }
 
+    /// <summary>本次下载用户选择的音质档位（运行期，不持久化；重试时作为降级链起点）。</summary>
+    public string RequestedQuality { get; set; } = AudioQuality.Standard;
+
+    /// <summary>音质降级链（如 无损→高品质→普通），运行期不持久化。</summary>
+    public string[] QualityChain { get; set; } = { AudioQuality.Standard };
+
+    /// <summary>当前降级到的音质档下标（运行期，暂停/继续时保持）。</summary>
+    public int QualityIndex { get; set; }
+
     public DownloadItem(SongTrack track, string fileName, string filePath)
     {
         Track = track;

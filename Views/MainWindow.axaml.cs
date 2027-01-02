@@ -371,6 +371,7 @@ public sealed partial class MainWindow : Window
         ApplyTitle(s.标题);
         VlcPlayer.Instance.SetPlayMode(s.播放模式);
         ModeLabel.Text = s.播放模式;
+        _onlinePage.RefreshQualityDisplay(s.播放音质);
         _ = _localPage.RefreshFromSettings();
         ApplyAutostart(s);
         ApplyTitleBar();
@@ -871,6 +872,8 @@ public sealed partial class MainWindow : Window
             case "online":
                 ContentHost.Children.Add(_onlinePage);
                 SearchBox.PlaceholderText = "输入歌曲名，回车搜索";
+                // 切回在线页时按最新播放音质校正格式列（覆盖“改了下拉但直接切页、未点保存”的情况）
+                _onlinePage.RefreshQualityDisplay(_settings.播放音质);
                 break;
             case "local":
                 ContentHost.Children.Add(_localPage);

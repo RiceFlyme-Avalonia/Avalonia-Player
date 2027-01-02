@@ -260,9 +260,11 @@
     </Style>
 
     <!-- 右键上下文菜单：面板类型为 MenuFlyoutPresenter（主题 ControlTheme 挂此类型），
-         选择器必须命中 Presenter 才能压住主题默认背景，避免菜单隐身。 -->
+         选择器必须命中 Presenter 才能压住主题默认背景，避免菜单隐身。
+         菜单是独立 Popup、无法挂窗口亚克力，底色统一用不透明 MenuBack（玻璃皮肤下为近白实色），
+         不能用半透明 PanelBack，否则菜单裸透明、看不到玻璃模糊。 -->
     <Style Selector="MenuFlyoutPresenter">
-      <Setter Property="Background" Value="{DynamicResource Skin.PanelBack}" />
+      <Setter Property="Background" Value="{DynamicResource Skin.MenuBack}" />
       <Setter Property="BorderBrush" Value="{DynamicResource Skin.Border}" />
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="8" />
@@ -284,9 +286,9 @@
       <Setter Property="Background" Value="{DynamicResource Skin.Border}" />
     </Style>
 
-    <!-- 悬浮提示窗：底色/边框/前景跟随皮肤令牌，避免默认深色 ToolTip 在浅色皮肤上刺眼 -->
+    <!-- 悬浮提示窗：独立 Popup 用不透明 MenuBack，避免玻璃皮肤下半透明穿透；边框/前景跟随皮肤令牌 -->
     <Style Selector="ToolTip">
-      <Setter Property="Background" Value="{DynamicResource Skin.PanelBack}" />
+      <Setter Property="Background" Value="{DynamicResource Skin.MenuBack}" />
       <Setter Property="BorderBrush" Value="{DynamicResource Skin.Border}" />
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="Foreground" Value="{DynamicResource Skin.TextPrimary}" />
@@ -324,7 +326,7 @@
       <Setter Property="Foreground" Value="{DynamicResource Skin.TextPrimary}" />
     </Style>
     <Style Selector="ComboBoxItem">
-      <Setter Property="Background" Value="{DynamicResource Skin.PanelBack}" />
+      <Setter Property="Background" Value="{DynamicResource Skin.MenuBack}" />
       <Setter Property="Foreground" Value="{DynamicResource Skin.TextPrimary}" />
     </Style>
     <Style Selector="ComboBoxItem /template/ ContentPresenter#PART_ContentPresenter">

@@ -500,10 +500,10 @@ public sealed partial class NowPlayingPage : UserControl, INotifyPropertyChanged
         }
     }
 
-    /// <summary>队列右键在线项“下载”：交给内置下载管理器，按音源分流解析直链。</summary>
-    private async Task DownloadAsync(SongTrack track)
+    /// <summary>队列右键在线项“下载”：按所选音质交给内置下载管理器，按音源分流解析直链。</summary>
+    private async Task DownloadAsync(SongTrack track, string quality)
     {
-        await DownloadManager.Instance.StartAsync(track);
+        await DownloadManager.Instance.StartAsync(track, quality);
     }
 
     /// <summary>

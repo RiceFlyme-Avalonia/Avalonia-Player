@@ -56,6 +56,12 @@ public static class KugouClient
                 string name = Clean(GetString(s, "SongName"));
                 if (string.IsNullOrEmpty(hash) || hash == new string('0', 32) || string.IsNullOrEmpty(name)) continue;
 
+                string kgFormat = string.IsNullOrEmpty(GetString(s, "ExtName"))
+                    ? "mp3" : GetString(s, "ExtName").ToLowerInvariant();
+                long? kgSize = null;
+                if (s.TryGetProperty("FileSize", out var size) && size.ValueKind == JsonValueKind.Number)
+                    kgSize = size.GetInt64();
+
                 var track = new SongTrack
                 {
                     IsLocal = false,
@@ -64,12 +70,17 @@ public static class KugouClient
                     Title = name,
                     Artist = Clean(GetString(s, "SingerName")),
                     Album = Clean(GetString(s, "AlbumName")),
-                    Format = string.IsNullOrEmpty(GetString(s, "ExtName")) ? "mp3" : GetString(s, "ExtName").ToLowerInvariant(),
+                    Format = kgFormat,
+                    SizeBytes = kgSize,
+                };
+                // 酷狗免登通道仅稳定提供 128k mp3：只填普通档，选高/无损时由显示与取链降级落到该 mp3
+                track.QualityMap[AudioQuality.Standard] = new QualityTier
+                {
+                    Format = kgFormat,
+                    SizeBytes = kgSize,
                 };
                 if (s.TryGetProperty("Duration", out var dur) && dur.ValueKind == JsonValueKind.Number)
                     track.Duration = TimeSpan.FromSeconds(dur.GetInt32());
-                if (s.TryGetProperty("FileSize", out var size) && size.ValueKind == JsonValueKind.Number)
-                    track.SizeBytes = size.GetInt64();
                 string image = GetString(s, "Image");
                 if (!string.IsNullOrEmpty(image))
                     track.CoverUrl = image.Replace("{size}", "240", StringComparison.OrdinalIgnoreCase);

@@ -42,10 +42,10 @@ public static class SkinPickerDialog
             Height = 580,
             CanResize = false,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = ThemePalette.GetBrush(ThemeToken.WindowBack),
             FontFamily = new FontFamily("Microsoft YaHei"),
             Padding = new Thickness(16),
         };
+        DialogGlass.Apply(win);
 
         // 卡片记录：边框、当前标记、皮肤 id；点击后整体刷新选中态。
         var cards = new List<(Border Card, TextBlock Check, string Id)>();

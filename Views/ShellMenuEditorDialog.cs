@@ -47,7 +47,7 @@ public sealed class ShellMenuEditorDialog : Window
         SizeToContent = SizeToContent.Height;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = ThemePalette.GetBrush(ThemeToken.WindowBack);
+        DialogGlass.Apply(this);
         FontFamily = new FontFamily("Microsoft YaHei");
 
         var root = new StackPanel { Margin = new Thickness(22, 18, 22, 16), Spacing = 14 };

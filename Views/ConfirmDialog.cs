@@ -34,7 +34,7 @@ public sealed class ConfirmDialog : Window
         SizeToContent = SizeToContent.Height;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = ThemePalette.GetBrush(ThemeToken.WindowBack);
+        DialogGlass.Apply(this);
         FontFamily = new FontFamily("Microsoft YaHei");
 
         var msg = new TextBlock

@@ -86,9 +86,11 @@ public static class BuiltinSkins
             [ThemeToken.TextPrimary]    = "#28303C",
             [ThemeToken.TextSecondary]  = "#5A6472",
             [ThemeToken.Border]         = "#D8DEE8",
-            [ThemeToken.Hover]         = "#FFFFFF33",
-            [ThemeToken.Pressed]       = "#FFFFFF26",
-            [ThemeToken.SelectionBack] = "#99D8FF33",
+            // 悬停/按下/选中用浅蓝灰实色：玻璃主窗与不透明弹层（菜单/下拉）上都有明确反馈，
+            // 原来的白色低 alpha（#FFFFFF33）叠在浅白玻璃/菜单上几乎不可见。
+            [ThemeToken.Hover]         = "#E6EDF6",
+            [ThemeToken.Pressed]       = "#D7E1EE",
+            [ThemeToken.SelectionBack] = "#D6E9FF",
             [ThemeToken.ToggleOn]      = "#0078D7",
             [ThemeToken.ToggleOff]      = "#9AA3AF",
             [ThemeToken.Danger]         = "#BE5A28",

@@ -101,6 +101,8 @@ public static class MiguClient
 
                 string formatMap = BuildFormatMap(item);
                 string composite = $"{cid}|{cpid}|{formatMap}|{lyricUrl}";
+                var qualityMap = ParseQualityMap(item);
+                var bestRate = BestFromQualityMap(qualityMap);
 
                 list.Add(new SongTrack
                 {
@@ -111,7 +113,10 @@ public static class MiguClient
                     Artist = string.Join("/", artists),
                     Album = album,
                     CoverUrl = cover,
-                    Format = "mp3", // 占位，取链探测后由 ResolvedSource 校正
+                    // 初始占位取最高档（SQ 为 flac）；最终显示由播放音质选择；咪咕不返回时长，取链后补
+                    QualityMap = qualityMap,
+                    Format = bestRate?.Format ?? "mp3",
+                    SizeBytes = bestRate?.SizeBytes,
                 });
             }
         }
@@ -128,6 +133,92 @@ public static class MiguClient
         var p = (miguId ?? "").Split('|');
         string At(int i) => i < p.Length ? p[i] : "";
         return (At(0), At(1), At(2), At(3));
+    }
+
+    /// <summary>
+    /// 从 rateFormats/newRateFormats 解析三档元数据：SQ=无损（androidFileType=flac、androidSize），
+    /// HQ=高品质，PQ/LQ=普通（PQ 优先于 LQ）；同档取体积最大。体积字段实测为字符串数字，ReadLong 兼容。
+    /// </summary>
+    private static Dictionary<string, QualityTier> ParseQualityMap(JsonElement item)
+    {
+        var map = new Dictionary<string, QualityTier>();
+
+        JsonElement arr = default;
+        if (item.TryGetProperty("newRateFormats", out var nf) &&
+            nf.ValueKind == JsonValueKind.Array && nf.GetArrayLength() > 0)
+        {
+            arr = nf;
+        }
+        else if (item.TryGetProperty("rateFormats", out var rf) &&
+                 rf.ValueKind == JsonValueKind.Array)
+        {
+            arr = rf;
+        }
+        if (arr.ValueKind != JsonValueKind.Array) return map;
+
+        // 每档当前最优：格式 / 体积 / 普通档内优先级（PQ=2、LQ=1，其余=0）
+        var best = new Dictionary<string, (string Format, long Size, int Order)>();
+
+        foreach (var f in arr.EnumerateArray())
+        {
+            string type = (GetString(f, "formatType") ?? "").Trim().ToUpperInvariant();
+            string tier = type switch
+            {
+                "SQ" => AudioQuality.Lossless,
+                "HQ" => AudioQuality.High,
+                "PQ" or "LQ" => AudioQuality.Standard,
+                _ => "",
+            };
+            if (tier.Length == 0) continue;
+
+            string? fileType = GetString(f, "androidFileType");
+            if (string.IsNullOrWhiteSpace(fileType)) fileType = GetString(f, "fileType");
+            string format = string.IsNullOrWhiteSpace(fileType)
+                ? "mp3" : fileType.Trim().ToLowerInvariant();
+
+            long size = ReadLong(f, "androidSize");
+            if (size <= 0) size = ReadLong(f, "size");
+
+            int order = type == "PQ" ? 2 : type == "LQ" ? 1 : 0;
+            if (best.TryGetValue(tier, out var cur))
+            {
+                if (order < cur.Order) continue;
+                if (order == cur.Order && size <= cur.Size) continue;
+            }
+            best[tier] = (format, size, order);
+        }
+
+        foreach (var kv in best)
+        {
+            map[kv.Key] = new QualityTier
+            {
+                Format = kv.Value.Format,
+                SizeBytes = kv.Value.Size > 0 ? kv.Value.Size : null,
+            };
+        }
+        return map;
+    }
+
+    /// <summary>从分档字典取最高可用档（无损→高品质→普通）作为搜索初始占位；无则 null。</summary>
+    private static (string Format, long? SizeBytes)? BestFromQualityMap(Dictionary<string, QualityTier> map)
+    {
+        foreach (string key in new[] { AudioQuality.Lossless, AudioQuality.High, AudioQuality.Standard })
+        {
+            if (map.TryGetValue(key, out var tier) && !string.IsNullOrWhiteSpace(tier.Format))
+                return (tier.Format, tier.SizeBytes);
+        }
+        return null;
+    }
+
+    /// <summary>读取 JSON 中的长整数字段，兼容数字与字符串数字；缺失或非法返回 0。</summary>
+    private static long ReadLong(JsonElement el, string name)
+    {
+        if (!el.TryGetProperty(name, out var v)) return 0;
+        if (v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out long n)) return n;
+        if (v.ValueKind == JsonValueKind.String &&
+            long.TryParse(v.GetString(), System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out long s)) return s;
+        return 0;
     }
 
     /// <summary>取播放/下载直链并做音频内容探测；按音质档位逐级回退，失败返回 null。</summary>

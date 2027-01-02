@@ -41,7 +41,7 @@ public sealed class ScanFolderDialog : Window
         Height = 520;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = ThemePalette.GetBrush(ThemeToken.WindowBack);
+        DialogGlass.Apply(this);
         FontFamily = new FontFamily("Microsoft YaHei");
 
         // 初始化文件夹（来自独立扫描目录库）与规则

@@ -44,7 +44,7 @@ public static class NetEaseClient
                 }
                 if (s.TryGetProperty("duration", out var dur))
                     track.Duration = TimeSpan.FromMilliseconds(dur.GetInt64());
-                track.Format = "mp3";
+                // 格式/大小不在搜索接口硬编码：由 FillCoversAsync 读详情音质档回填，取链探测后再校正。
                 if (!string.IsNullOrEmpty(track.NetEaseId) && track.Title.Length > 0)
                     list.Add(track);
             }
@@ -96,9 +96,64 @@ public static class NetEaseClient
                 // 搜索接口缺 duration 时，用详情 dt（毫秒）回填时长，避免列表时长列显示 “—”
                 if (el.TryGetProperty("dt", out var dt) && t.Duration == TimeSpan.Zero)
                     t.Duration = TimeSpan.FromMilliseconds(dt.GetInt64());
+
+                ApplyQualityMeta(t, el);
             }
         }
         catch { /* 详情补全失败不影响搜索结果 */ }
+    }
+
+    /// <summary>
+    /// 从歌曲详情的音质档位填充三档元数据（供列表按播放音质切换显示）：
+    /// sq/hr 为无损 flac；h 为 320k mp3（高品质）；l/m 为 128/192k mp3（普通，优先 l）。
+    /// 同时在 Format 缺失时给一个最高可用占位；最终显示由 MusicSearch 按当前播放音质统一选择。
+    /// </summary>
+    private static void ApplyQualityMeta(SongTrack t, JsonElement el)
+    {
+        var map = t.QualityMap;
+
+        // 无损：sq（标准无损）优先，hr（Hi-Res）兜底，均为 flac
+        if (TryGetQuality(el, "sq", out var sq) && sq.Size > 0)
+            map[AudioQuality.Lossless] = new QualityTier { Format = "flac", SizeBytes = sq.Size };
+        else if (TryGetQuality(el, "hr", out var hr) && hr.Size > 0)
+            map[AudioQuality.Lossless] = new QualityTier { Format = "flac", SizeBytes = hr.Size };
+
+        // 高品质：h=320k mp3
+        if (TryGetQuality(el, "h", out var h) && h.Size > 0)
+            map[AudioQuality.High] = new QualityTier { Format = "mp3", SizeBytes = h.Size };
+
+        // 普通：l=128k 优先（标准档口径），缺失时用 m=192k
+        long? standardSize = null;
+        if (TryGetQuality(el, "l", out var l) && l.Size > 0) standardSize = l.Size;
+        else if (TryGetQuality(el, "m", out var m) && m.Size > 0) standardSize = m.Size;
+        if (standardSize is long ss)
+            map[AudioQuality.Standard] = new QualityTier { Format = "mp3", SizeBytes = ss };
+
+        if (map.Count == 0) return;
+
+        // 搜索阶段的初始占位取最高可用档（无损→高→普通），随后会被播放音质选择覆盖
+        if (string.IsNullOrWhiteSpace(t.Format))
+        {
+            var fallback = map.TryGetValue(AudioQuality.Lossless, out var fl) ? fl
+                : map.TryGetValue(AudioQuality.High, out var hi) ? hi
+                : map[AudioQuality.Standard];
+            t.Format = fallback.Format;
+            if (t.SizeBytes is null || t.SizeBytes <= 0) t.SizeBytes = fallback.SizeBytes;
+        }
+    }
+
+    /// <summary>读取详情中某音质档（h/m/l/sq/hr）的 size 与 br；对象缺失或 size 非正数返回 false。</summary>
+    private static bool TryGetQuality(JsonElement el, string key, out (long Size, int Bitrate) quality)
+    {
+        quality = default;
+        if (!el.TryGetProperty(key, out var o) || o.ValueKind != JsonValueKind.Object) return false;
+
+        long size = o.TryGetProperty("size", out var s) && s.ValueKind == JsonValueKind.Number
+            ? s.GetInt64() : 0;
+        int bitrate = o.TryGetProperty("br", out var br) && br.ValueKind == JsonValueKind.Number
+            ? br.GetInt32() : 0;
+        quality = (size, bitrate);
+        return size > 0;
     }
 
     /// <summary>解析可播放全曲直链（最优候选）；全部候选与内容校验细节见

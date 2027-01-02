@@ -297,7 +297,7 @@ public static class ThemePalette
             ("ComboBoxDropDownGlyphForeground", ThemeToken.TextPrimary, null),
             ("ComboBoxDropDownGlyphForegroundFocused", ThemeToken.TextPrimary, null),
             // 弹出层底色与边框
-            ("ComboBoxDropDownBackground", ThemeToken.PanelBack, null),
+            ("ComboBoxDropDownBackground", ThemeToken.MenuBack, null),
             ("ComboBoxDropDownBorderBrush", ThemeToken.Border, null),
 
             // 开关关闭态：实色中灰轨道（默认 Fluent 为透明，白圆点落透明上无法辨别），白圆点
@@ -316,13 +316,13 @@ public static class ThemePalette
 
             // 右键菜单弹层面板：底/边框跟随皮肤令牌（Fluent 12 真实资源键为 MenuFlyoutPresenter*），
             // 避免默认透明导致菜单隐身。
-            ("MenuFlyoutPresenterBackground", ThemeToken.PanelBack, null),
+            ("MenuFlyoutPresenterBackground", ThemeToken.MenuBack, null),
             ("MenuFlyoutPresenterBorderBrush", ThemeToken.Border, null),
             // 菜单项：基态/悬停/按下/禁用底色与前景，箭头与快捷键文字跟随皮肤次要文字色
             ("MenuFlyoutItemBackground", ThemeToken.MenuBack, null),
             ("MenuFlyoutItemBackgroundPointerOver", ThemeToken.Hover, null),
             ("MenuFlyoutItemBackgroundPressed", ThemeToken.Pressed, null),
-            ("MenuFlyoutItemBackgroundDisabled", ThemeToken.PanelBack, null),
+            ("MenuFlyoutItemBackgroundDisabled", ThemeToken.MenuBack, null),
             ("MenuFlyoutItemForeground", ThemeToken.TextPrimary, null),
             ("MenuFlyoutItemForegroundPointerOver", ThemeToken.TextPrimary, null),
             ("MenuFlyoutItemForegroundPressed", ThemeToken.TextPrimary, null),
@@ -337,7 +337,7 @@ public static class ThemePalette
             ("MenuFlyoutItemKeyboardAcceleratorTextForegroundPressed", ThemeToken.TextSecondary, null),
             ("MenuFlyoutItemKeyboardAcceleratorTextForegroundDisabled", ThemeToken.TextSecondary, null),
             // 悬浮提示窗：面板底/前景/边框跟随皮肤
-            ("ToolTipBackground", ThemeToken.PanelBack, null),
+            ("ToolTipBackground", ThemeToken.MenuBack, null),
             ("ToolTipForeground", ThemeToken.TextPrimary, null),
             ("ToolTipBorderBrush", ThemeToken.Border, null),
         };

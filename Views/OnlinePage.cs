@@ -258,6 +258,15 @@ public class OnlinePage : UserControl
         CountChanged?.Invoke();
     }
 
+    /// <summary>
+    /// 播放音质设置变化后，按新档位刷新全部搜索结果的格式/大小显示。
+    /// 直接更新曲目属性，列表行通过 PropertyChanged 自动刷新，无需重建集合或重置选中/滚动。
+    /// </summary>
+    public void RefreshQualityDisplay(string quality)
+    {
+        foreach (var t in _allSongs) t.ApplyDisplayQuality(quality);
+    }
+
     /// <summary>音源分组键：空音源归为“未知”，并去除首尾空白。</summary>
     private static string SourceKey(SongTrack t) =>
         string.IsNullOrWhiteSpace(t.Source) ? "未知" : t.Source.Trim();
@@ -326,10 +335,10 @@ public class OnlinePage : UserControl
         PlaybackStarted?.Invoke();
     }
 
-    /// <summary>下载该歌曲，交给下载管理器统一管理（进度在下载页查看）。</summary>
-    private async Task DownloadAsync(SongTrack track)
+    /// <summary>按右键选择的音质下载该歌曲，交给下载管理器统一管理（进度在下载页查看）。</summary>
+    private async Task DownloadAsync(SongTrack track, string quality)
     {
-        await DownloadManager.Instance.StartAsync(track);
+        await DownloadManager.Instance.StartAsync(track, quality);
     }
 
     /// <summary>在资源管理器中定位并选中该已下载文件。</summary>

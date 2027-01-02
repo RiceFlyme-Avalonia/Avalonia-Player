@@ -29,6 +29,11 @@ public static class MusicSearch
         list.AddRange(kugouTask.Result);
         list.AddRange(ykTask.Result);
         list.AddRange(mgTask.Result);
+
+        // 按当前播放音质选择每首歌显示的格式/大小（无分档元数据的音乐库等音源保持搜索占位/空值）
+        string playQuality = AudioQuality.Normalize(SettingsStore.Load().播放音质);
+        foreach (var t in list) t.ApplyDisplayQuality(playQuality);
+
         return list;
     }
 

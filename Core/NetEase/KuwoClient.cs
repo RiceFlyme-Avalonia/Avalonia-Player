@@ -63,6 +63,11 @@ public static class KuwoClient
             string name = Clean(Field(raw, "NAME"));
             if (string.IsNullOrEmpty(rid) || string.IsNullOrEmpty(name)) continue;
 
+            // MINFO 含各明文档位的真实格式/体积（如 level:ff,bitrate:2000,format:flac,size:35.88Mb）；
+            // 解析普通/高/无损三档供列表按播放音质切换，初始占位取最高档；失败回退 mp3（免费通道默认 128k）。
+            var qualityMap = ParseQualityMap(Field(raw, "MINFO"));
+            var bestQuality = BestFromQualityMap(qualityMap);
+
             var track = new SongTrack
             {
                 IsLocal = false,
@@ -71,7 +76,9 @@ public static class KuwoClient
                 Title = name,
                 Artist = Clean(Field(raw, "ARTIST")),
                 Album = Clean(Field(raw, "ALBUM")),
-                Format = "mp3",
+                QualityMap = qualityMap,
+                Format = bestQuality?.Format ?? "mp3",
+                SizeBytes = bestQuality?.SizeBytes,
             };
             if (int.TryParse(Field(raw, "DURATION"), out int sec) && sec > 0)
                 track.Duration = TimeSpan.FromSeconds(sec);
@@ -208,6 +215,82 @@ public static class KuwoClient
         => el.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() ?? "" : "";
 
     /// <summary>从单条文本提取单引号字段值。</summary>
+    /// <summary>
+    /// 从 MINFO 解析最高可用明文档位的格式与体积，避开 mflac/mgg/mmp4 等加密容器。
+    /// 形如 level:ff,bitrate:2000,format:flac,size:35.88Mb；size 数值按 MB（1024²）换算字节。
+    /// 优先无损（flac/ape/wav），同档取码率/体积更大者；无可用档位返回 null。
+    /// </summary>
+    /// <summary>
+    /// 解析 MINFO 全部明文音频档位并按 普通/高品质/无损 归组，每档保留码率/体积最优的一条。
+    /// 加密容器（mflac/mgg/mmp4/zp）跳过；无有效格式时返回空字典。
+    /// 单位 b 可选，体积单位组只捕获 K/M/G 前缀（避免把 “Mb” 整体当单位导致换算失效）。
+    /// </summary>
+    private static Dictionary<string, QualityTier> ParseQualityMap(string? minfo)
+    {
+        var map = new Dictionary<string, QualityTier>();
+        if (string.IsNullOrWhiteSpace(minfo)) return map;
+
+        var matches = Regex.Matches(minfo,
+            @"level:([^,;]+),bitrate:(\d+),format:([^,;]+),size:([\d.]+)(?:([KMG]?)b)?",
+            RegexOptions.IgnoreCase);
+
+        // 每档当前最优：格式 / 体积 / 码率
+        var best = new Dictionary<string, (string Format, long Size, int Bitrate)>();
+
+        foreach (Match m in matches)
+        {
+            string level = m.Groups[1].Value.Trim().ToLowerInvariant();
+            string format = m.Groups[3].Value.Trim().ToLowerInvariant();
+            // 加密/特殊容器无法直接播放，跳过；空格式跳过
+            if (format.Length == 0 || format is "mflac" or "mgg" or "mmp4" or "zp") continue;
+
+            int bitrate = int.TryParse(m.Groups[2].Value, out int br) ? br : 0;
+            double num = double.TryParse(m.Groups[4].Value,
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out double n) ? n : 0;
+            long bytes = m.Groups[5].Value.ToUpperInvariant() switch
+            {
+                "K" => (long)(num * 1024),
+                "M" => (long)(num * 1024 * 1024),
+                "G" => (long)(num * 1024 * 1024 * 1024),
+                _ => (long)num,
+            };
+
+            bool lossless = format is "flac" or "ape" or "wav" or "wavpack";
+            string tier =
+                lossless ? AudioQuality.Lossless :
+                bitrate >= 320 || (bitrate <= 0 && level == "p") ? AudioQuality.High :
+                AudioQuality.Standard;
+
+            // 同档择优：码率高者优先，码率相同体积大者优先（体积缺失为 0 不影响格式入选）
+            if (best.TryGetValue(tier, out var cur) &&
+                (bitrate < cur.Bitrate || (bitrate == cur.Bitrate && bytes <= cur.Size)))
+                continue;
+            best[tier] = (format, bytes, bitrate);
+        }
+
+        foreach (var kv in best)
+        {
+            map[kv.Key] = new QualityTier
+            {
+                Format = kv.Value.Format,
+                SizeBytes = kv.Value.Size > 0 ? kv.Value.Size : null,
+            };
+        }
+        return map;
+    }
+
+    /// <summary>从分档字典取最高可用档（无损→高品质→普通）作为搜索初始占位；无则 null。</summary>
+    private static (string Format, long? SizeBytes)? BestFromQualityMap(Dictionary<string, QualityTier> map)
+    {
+        foreach (string key in new[] { AudioQuality.Lossless, AudioQuality.High, AudioQuality.Standard })
+        {
+            if (map.TryGetValue(key, out var tier) && !string.IsNullOrWhiteSpace(tier.Format))
+                return (tier.Format, tier.SizeBytes);
+        }
+        return null;
+    }
+
     private static string Field(string entry, string key)
     {
         var m = Regex.Match(entry, $@"'{key}':'([^']*)'");

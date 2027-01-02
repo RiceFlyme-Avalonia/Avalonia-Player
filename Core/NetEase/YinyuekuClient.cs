@@ -94,7 +94,8 @@ public static class YinyuekuClient
                     Title = name,
                     Artist = string.Join("/", artists),
                     Album = Clean(GetString(item, "album")),
-                    Format = "mp3", // 占位，取链探测后校正
+                    // 该接口不返回格式/体积，留空由列表显示“—”；取链经 AudioSniffer 探测后回填真实值
+                    Format = "",
                 });
             }
         }

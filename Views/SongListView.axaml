@@ -54,7 +54,7 @@
                        FontSize="12" VerticalAlignment="Center" Margin="8,0" />
             <TextBlock Grid.Column="5" Text="{Binding SizeText}" Foreground="{DynamicResource Skin.TextSecondary}"
                        FontSize="12" VerticalAlignment="Center" Margin="8,0" />
-            <TextBlock Grid.Column="6" Text="{Binding Format}" Foreground="{DynamicResource Skin.TextSecondary}"
+            <TextBlock Grid.Column="6" Text="{Binding FormatText}" Foreground="{DynamicResource Skin.TextSecondary}"
                        FontSize="12" VerticalAlignment="Center" Margin="8,0" />
           </Grid>
         </DataTemplate>

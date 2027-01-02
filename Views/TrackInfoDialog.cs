@@ -20,7 +20,7 @@ public sealed class TrackInfoDialog : Window
         Height = 380;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = ThemePalette.GetBrush(ThemeToken.WindowBack);
+        DialogGlass.Apply(this);
         FontFamily = new FontFamily("Microsoft YaHei");
 
         var rows = new List<(string Label, string Value)>
