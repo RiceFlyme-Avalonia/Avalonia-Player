@@ -356,5 +356,46 @@
     <Style Selector="ToggleSwitch">
       <Setter Property="Foreground" Value="{DynamicResource Skin.TextPrimary}" />
     </Style>
+
+    <!-- 在线搜索音源筛选标签：胶囊描边，默认次要文字；active 为浅底强调字+强调边，随皮肤切换 -->
+    <Style Selector="Button.SourceChip">
+      <Setter Property="Background" Value="{DynamicResource Skin.PanelBack}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Skin.Border}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Foreground" Value="{DynamicResource Skin.TextSecondary}" />
+      <Setter Property="CornerRadius" Value="13" />
+      <Setter Property="Height" Value="26" />
+      <Setter Property="Padding" Value="12,0" />
+      <Setter Property="Margin" Value="0,0,8,0" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.SourceChip /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Skin.PanelBack}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Skin.Border}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="13" />
+      <Setter Property="Foreground" Value="{DynamicResource Skin.TextSecondary}" />
+      <Setter Property="Padding" Value="12,0" />
+    </Style>
+    <Style Selector="Button.SourceChip:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Skin.Hover}" />
+      <Setter Property="Foreground" Value="{DynamicResource Skin.TextPrimary}" />
+    </Style>
+    <Style Selector="Button.SourceChip.active">
+      <Setter Property="Background" Value="{DynamicResource Skin.SelectionBack}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Skin.Accent}" />
+      <Setter Property="Foreground" Value="{DynamicResource Skin.Accent}" />
+    </Style>
+    <Style Selector="Button.SourceChip.active /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Skin.SelectionBack}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Skin.Accent}" />
+      <Setter Property="Foreground" Value="{DynamicResource Skin.Accent}" />
+    </Style>
+    <Style Selector="Button.SourceChip.active:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Skin.SelectionBack}" />
+      <Setter Property="Foreground" Value="{DynamicResource Skin.Accent}" />
+    </Style>
   </Application.Styles>
 </Application>

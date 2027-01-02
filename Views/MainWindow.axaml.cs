@@ -78,6 +78,8 @@ public sealed partial class MainWindow : Window
             if (SettingsStore.Load().自动进播放页 == "是") SwitchMode("playing");
         };
         _onlinePage.SearchRequested = OnMenuSearch;
+        // 音源标签切换后刷新顶部“共 N 首”计数
+        _onlinePage.CountChanged += UpdateCount;
 
         _localPage = new LocalPage();
         _localPage.PlaybackStarted += () =>

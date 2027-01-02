@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -25,10 +26,23 @@ public class OnlinePage : UserControl
     private readonly TextBlock _status;
     private readonly Grid _historyPanel;
     private readonly WrapPanel _historyWrap;
+    private readonly Border _chipBar;
+    private readonly StackPanel _chipWrap;
+
+    /// <summary>当前搜索的全量结果（各音源混合，按音源顺序拼接）；标签筛选在此集合上进行。</summary>
+    private List<SongTrack> _allSongs = new();
+
+    /// <summary>当前音源分类标签筛选后实际展示的歌曲。</summary>
     private List<SongTrack> _songs = new();
+
+    /// <summary>当前选中的音源分类标签；搜索后默认选中第一个音源。</summary>
+    private string? _activeSource;
 
     /// <summary>开始播放时触发（无参），供 MainWindow 自动切换到播放页。</summary>
     public event Action? PlaybackStarted;
+
+    /// <summary>结果数量（含音源标签筛选）变化时触发，供 MainWindow 刷新顶部计数。</summary>
+    public event Action? CountChanged;
 
     /// <summary>请求以关键词进行在线搜索（由 MainWindow 接线，负责模式切换）。</summary>
     public Action<string>? SearchRequested;
@@ -97,10 +111,53 @@ public class OnlinePage : UserControl
         _historyPanel.Children.Add(historyHead);
         _historyPanel.Children.Add(historyScroll);
 
+        // 顶部音源标签行（有结果时显示），下方为历史/状态/列表叠加区
+        _chipWrap = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var chipScroll = new ScrollViewer
+        {
+            Content = _chipWrap,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var chipTitle = new TextBlock
+        {
+            Text = "音源",
+            FontSize = 12,
+            Foreground = ThemePalette.GetBrush(ThemeToken.TextSecondary),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(2, 0, 10, 0),
+        };
+        var chipGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+        Grid.SetColumn(chipTitle, 0);
+        Grid.SetColumn(chipScroll, 1);
+        chipGrid.Children.Add(chipTitle);
+        chipGrid.Children.Add(chipScroll);
+        _chipBar = new Border
+        {
+            IsVisible = false,
+            Padding = new Thickness(20, 8, 16, 8),
+            BorderBrush = ThemePalette.GetBrush(ThemeToken.Border),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = chipGrid,
+        };
+
         var root = new Grid();
-        root.Children.Add(_historyPanel);
-        root.Children.Add(_status);
-        root.Children.Add(_list);
+        root.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+        root.RowDefinitions.Add(new RowDefinition(GridLength.Star));
+        Grid.SetRow(_chipBar, 0);
+        root.Children.Add(_chipBar);
+
+        var content = new Grid();
+        content.Children.Add(_historyPanel);
+        content.Children.Add(_status);
+        content.Children.Add(_list);
+        Grid.SetRow(content, 1);
+        root.Children.Add(content);
         Content = root;
 
         _list.ItemActivated += OnActivated;
@@ -126,28 +183,36 @@ public class OnlinePage : UserControl
         keyword = keyword?.Trim() ?? "";
         _list.IsVisible = false;
         _historyPanel.IsVisible = false;
+        _chipBar.IsVisible = false;
         _status.IsVisible = true;
         _status.Text = "正在搜索…";
 
-        _songs = await MusicSearch.SearchAsync(keyword);
+        var result = await MusicSearch.SearchAsync(keyword);
         // 歌词反查：对候选曲逐首匹配歌词短语，命中曲目回填歌词上下文
-        await MusicSearch.AttachLyricSnippetsAsync(keyword, _songs);
-        if (_songs.Count == 0)
+        await MusicSearch.AttachLyricSnippetsAsync(keyword, result);
+
+        _allSongs = result ?? new List<SongTrack>();
+
+        if (_allSongs.Count == 0)
         {
+            _activeSource = null;
+            _songs = new List<SongTrack>();
+            BuildSourceChips();
             _status.Text = "未找到相关歌曲，或网络接口不可用";
             _list.SetItems(Array.Empty<SongTrack>());
             RefreshHistory();
+            CountChanged?.Invoke();
             return;
         }
+
+        // 无“全部”标签：默认选中第一个音源分类（聚合顺序：网易云/酷我/酷狗/音乐库/咪咕）
+        _activeSource = SourceKey(_allSongs[0]);
 
         // 记录搜索历史（持久化），再展示结果
         if (keyword.Length > 0) SearchHistoryStore.Add(keyword);
 
-        _list.SetItems(_songs);
-        _list.SelectIndex(0);
-        _list.IsVisible = true;
-        _status.IsVisible = false;
-        _historyPanel.IsVisible = false;
+        BuildSourceChips();
+        ApplyFilter(selectFirst: true);
     }
 
     /// <summary>重建历史关键词按钮并根据是否有记录控制面板/初始提示显隐。</summary>
@@ -184,8 +249,66 @@ public class OnlinePage : UserControl
     public void ResetToHistory()
     {
         _songs = new List<SongTrack>();
+        _allSongs = new List<SongTrack>();
+        _activeSource = null;
+        _chipWrap.Children.Clear();
+        _chipBar.IsVisible = false;
         _list.IsVisible = false;
         RefreshHistory();
+        CountChanged?.Invoke();
+    }
+
+    /// <summary>音源分组键：空音源归为“未知”，并去除首尾空白。</summary>
+    private static string SourceKey(SongTrack t) =>
+        string.IsNullOrWhiteSpace(t.Source) ? "未知" : t.Source.Trim();
+
+    /// <summary>按当前全量结果生成各音源分类标签（含数量）；顺序沿用聚合搜索的拼接顺序，不含“全部”。</summary>
+    private void BuildSourceChips()
+    {
+        _chipWrap.Children.Clear();
+        foreach (var g in _allSongs.GroupBy(SourceKey))
+        {
+            AddSourceChip(g.Key, g.Key, g.Count());
+        }
+        _chipBar.IsVisible = _allSongs.Count > 0;
+    }
+
+    /// <summary>新增一个音源分类胶囊。</summary>
+    private void AddSourceChip(string source, string label, int count)
+    {
+        var chip = new Button
+        {
+            Classes = { "SourceChip" },
+            Content = $"{label} {count}",
+            Tag = source,
+        };
+        chip.Classes.Set("active", _activeSource == source);
+        chip.Click += (_, _) =>
+        {
+            _activeSource = source;
+            foreach (var b in _chipWrap.Children.OfType<Button>())
+            {
+                b.Classes.Set("active", (b.Tag as string ?? string.Empty) == source);
+            }
+            ApplyFilter(selectFirst: true);
+        };
+        _chipWrap.Children.Add(chip);
+    }
+
+    /// <summary>按选中音源分类筛选并刷新列表；无选中时回退第一个音源。</summary>
+    private void ApplyFilter(bool selectFirst)
+    {
+        if (string.IsNullOrEmpty(_activeSource) && _allSongs.Count > 0)
+            _activeSource = SourceKey(_allSongs[0]);
+
+        _songs = _allSongs.Where(t => SourceKey(t) == _activeSource).ToList();
+
+        _list.SetItems(_songs);
+        if (selectFirst) _list.SelectIndex(0);
+        _list.IsVisible = _songs.Count > 0;
+        _status.IsVisible = false;
+        _historyPanel.IsVisible = false;
+        CountChanged?.Invoke();
     }
 
     /// <summary>激活某首：只把该首加入队列并播放（不清空现有队列、不整组入队）。</summary>

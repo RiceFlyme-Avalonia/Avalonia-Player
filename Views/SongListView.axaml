@@ -6,9 +6,9 @@
 
   <DockPanel Background="{DynamicResource Skin.WindowBack}">
 
-    <!-- 表头：8 列（首列复选框，批量模式显示），列宽与每行模板完全一致 -->
+    <!-- 表头：7 列（首列复选框，批量模式显示），列宽与每行模板完全一致 -->
     <Grid DockPanel.Dock="Top" Height="30" Background="{DynamicResource Skin.HeadBack}"
-          ColumnDefinitions="34,*,140,150,64,64,76,60" Margin="0,0,0,1">
+          ColumnDefinitions="34,*,140,150,64,76,60" Margin="0,0,0,1">
       <CheckBox x:Name="HeadCheck" Grid.Column="0" IsVisible="False"
                 HorizontalAlignment="Center" VerticalAlignment="Center" />
       <Border Grid.Column="1" BorderBrush="{DynamicResource Skin.Border}" BorderThickness="0,0,1,0">
@@ -21,15 +21,12 @@
         <TextBlock x:Name="AlbumHead" Classes="ColumnHead" Text="专辑" VerticalAlignment="Center" Margin="8,0" />
       </Border>
       <Border Grid.Column="4" BorderBrush="{DynamicResource Skin.Border}" BorderThickness="0,0,1,0">
-        <TextBlock Classes="ColumnHead" Text="音源" VerticalAlignment="Center" Margin="8,0" />
-      </Border>
-      <Border Grid.Column="5" BorderBrush="{DynamicResource Skin.Border}" BorderThickness="0,0,1,0">
         <TextBlock Classes="ColumnHead" Text="时长" VerticalAlignment="Center" Margin="8,0" />
       </Border>
-      <Border Grid.Column="6" BorderBrush="{DynamicResource Skin.Border}" BorderThickness="0,0,1,0">
+      <Border Grid.Column="5" BorderBrush="{DynamicResource Skin.Border}" BorderThickness="0,0,1,0">
         <TextBlock Classes="ColumnHead" Text="大小" VerticalAlignment="Center" Margin="8,0" />
       </Border>
-      <TextBlock Grid.Column="7" Classes="ColumnHead" Text="格式" VerticalAlignment="Center" Margin="8,0" />
+      <TextBlock Grid.Column="6" Classes="ColumnHead" Text="格式" VerticalAlignment="Center" Margin="8,0" />
     </Grid>
 
     <!-- 歌曲列表：每行同样 8 列；歌名下挂歌词反查上下文（命中才显示） -->
@@ -37,7 +34,7 @@
              ContainerPrepared="OnContainerPrepared">
       <ListBox.ItemTemplate>
         <DataTemplate DataType="m:SongTrack">
-          <Grid MinHeight="30" ColumnDefinitions="34,*,140,150,64,64,76,60"
+          <Grid MinHeight="30" ColumnDefinitions="34,*,140,150,64,76,60"
                 Opacity="{Binding FailOpacity}">
             <CheckBox Grid.Column="0" IsChecked="{Binding IsChecked}" IsVisible="{Binding ShowCheckbox}"
                       HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -53,13 +50,11 @@
                        FontSize="12" VerticalAlignment="Center" Margin="8,0" TextTrimming="CharacterEllipsis" />
             <TextBlock Grid.Column="3" Text="{Binding DisplayAlbum}" Foreground="{DynamicResource Skin.TextSecondary}"
                        FontSize="12" VerticalAlignment="Center" Margin="8,0" TextTrimming="CharacterEllipsis" />
-            <TextBlock Grid.Column="4" Text="{Binding Source}" Foreground="{DynamicResource Skin.TextSecondary}"
+            <TextBlock Grid.Column="4" Text="{Binding DurationText}" Foreground="{DynamicResource Skin.TextSecondary}"
                        FontSize="12" VerticalAlignment="Center" Margin="8,0" />
-            <TextBlock Grid.Column="5" Text="{Binding DurationText}" Foreground="{DynamicResource Skin.TextSecondary}"
+            <TextBlock Grid.Column="5" Text="{Binding SizeText}" Foreground="{DynamicResource Skin.TextSecondary}"
                        FontSize="12" VerticalAlignment="Center" Margin="8,0" />
-            <TextBlock Grid.Column="6" Text="{Binding SizeText}" Foreground="{DynamicResource Skin.TextSecondary}"
-                       FontSize="12" VerticalAlignment="Center" Margin="8,0" />
-            <TextBlock Grid.Column="7" Text="{Binding Format}" Foreground="{DynamicResource Skin.TextSecondary}"
+            <TextBlock Grid.Column="6" Text="{Binding Format}" Foreground="{DynamicResource Skin.TextSecondary}"
                        FontSize="12" VerticalAlignment="Center" Margin="8,0" />
           </Grid>
         </DataTemplate>
